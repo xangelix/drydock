@@ -217,9 +217,22 @@ reclaim_disk() {
     say "Disk space before cleanup:"
     df -h /
 
-    # Release mounted simulator runtimes before deleting CoreSimulator directories.
-    xcrun simctl runtime delete all >/dev/null 2>&1 || true
-    sudo -n rm -rf /Library/Developer/CoreSimulator \
+    # Unregister and unmount Simulator runtime cryptex disk images before removing backing files.
+    sudo -n xcrun simctl runtime delete all >/dev/null 2>&1 ||
+        xcrun simctl runtime delete all >/dev/null 2>&1 || true
+
+    mount | awk '/ on \/Library\/Developer\/CoreSimulator\/Volumes\// { print $1 }' | while read -r dev; do
+        [ -n "${dev}" ] || continue
+        sudo -n /usr/sbin/diskutil unmount force "${dev}" >/dev/null 2>&1 || true
+        whole="$(printf '%s\n' "${dev}" | sed -E 's|^(/dev/disk[0-9]+).*|\1|')"
+        [ -n "${whole}" ] && sudo -n /usr/bin/hdiutil detach -force "${whole}" >/dev/null 2>&1 || true
+    done
+
+    # Delete only the backing image/cache dirs—never recurse into CoreSimulator/Volumes mountpoints.
+    sudo -n rm -rf /Library/Developer/CoreSimulator/Images \
+                   /Library/Developer/CoreSimulator/Caches \
+                   /Library/Developer/CoreSimulator/Cryptex \
+                   /Library/Developer/CoreSimulator/Profiles \
                    "${RUNNER_HOME}/Library/Developer/CoreSimulator" \
                    "${RUNNER_HOME}/Library/Android" || true
 
@@ -249,6 +262,10 @@ reclaim_disk() {
 install_tart() {
     if ! command -v tart >/dev/null 2>&1; then
         say "Installing Tart from openai/tools/tart"
+        HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 brew tap openai/tools
+        if HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 brew trust --help >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 brew trust openai/tools
+        fi
         HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_ANALYTICS=1 brew install openai/tools/tart
     fi
     say "Tart version: $(tart --version)"

@@ -1,3 +1,5 @@
+ARG BASE_IMAGE=ghcr.io/xangelix/arch-vulkan:latest
+
 FROM ghcr.io/archlinux/archlinux:base-devel AS builder
 
 ARG UPSTREAM_REPO=https://github.com/ggml-org/llama.cpp.git
@@ -48,17 +50,7 @@ RUN cmake -B build -G Ninja \
     test -f /out/libggml-vulkan.so && \
     ls /out/libggml-cpu-*.so >/dev/null
 
-FROM ghcr.io/archlinux/archlinux:base
-
-# curl provides libcurl for -hf model pulls and supports external Quadlet healthchecks.
-# Add libglvnd if you also pass through proprietary Nvidia GPUs via Vulkan.
-RUN pacman -Syu --noconfirm --needed \
-        curl \
-        vulkan-icd-loader \
-        vulkan-radeon \
-        vulkan-intel && \
-    pacman -Scc --noconfirm && \
-    rm -rf /var/cache/pacman/pkg/* /var/lib/pacman/sync/*
+FROM ${BASE_IMAGE}
 
 WORKDIR /app
 COPY --from=builder /out/ /app/
@@ -67,6 +59,17 @@ ENV PATH="/app:${PATH}" \
     LD_LIBRARY_PATH=/app \
     LLAMA_ARG_HOST=0.0.0.0 \
     LLAMA_ARG_PORT=8080
+
+# Verify shared library and symbol-version resolution (including dlopen'd backends)
+# against the arch-vulkan runtime base image.
+RUN set -eu; \
+    for f in /app/llama-server /app/libggml-vulkan.so /app/libggml-cpu-*.so; do \
+        out="$(ldd "$f" 2>&1)" || { printf '%s\n' "$out" >&2; exit 1; }; \
+        if printf '%s\n' "$out" | grep -q 'not found'; then \
+            printf 'Missing shared library for %s:\n%s\n' "$f" "$out" >&2; \
+            exit 1; \
+        fi; \
+    done
 
 EXPOSE 8080
 

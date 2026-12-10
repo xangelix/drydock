@@ -1,9 +1,13 @@
 name: Build arch-vulkan-llamacpp
 
 on:
-  schedule:
-    # 08:17 UTC daily (avoids the :00 scheduler peak)
-    - cron: "17 8 * * *"
+  workflow_run:
+    workflows:
+      - "Build arch-vulkan"
+    types:
+      - completed
+    branches:
+      - main
   workflow_dispatch:
   push:
     branches:
@@ -15,6 +19,7 @@ on:
 
 jobs:
   build:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
     permissions:
       contents: write
       packages: write

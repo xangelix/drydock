@@ -1,0 +1,13 @@
+FROM ghcr.io/archlinux/archlinux:base
+
+# Runtime Vulkan ICD loader, open-source AMD (RADV) and Intel (ANV/Hasvk) drivers,
+# vulkan-tools (vulkaninfo) for GPU passthrough diagnostics, and curl for healthchecks/downloads.
+# Add libglvnd if you also pass through proprietary Nvidia GPUs via Vulkan.
+RUN pacman -Syu --noconfirm --needed \
+        curl \
+        vulkan-icd-loader \
+        vulkan-radeon \
+        vulkan-intel \
+        vulkan-tools && \
+    pacman -Scc --noconfirm && \
+    rm -rf /var/cache/pacman/pkg/* /var/lib/pacman/sync/*

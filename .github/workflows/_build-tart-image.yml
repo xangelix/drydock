@@ -1,0 +1,163 @@
+name: Reusable Tart macOS OCI Image Builder
+
+on:
+  workflow_call:
+    inputs:
+      image_name:
+        description: "Folder under images/ and GHCR package name"
+        required: true
+        type: string
+      runner:
+        description: "GitHub Actions macOS Apple Silicon runner label"
+        required: false
+        default: "macos-26"
+        type: string
+      base_image:
+        description: "Optional base image override (defaults to BASE_IMAGE in image.env)"
+        required: false
+        default: ""
+        type: string
+      probe_only:
+        description: "Run offline APFS/Tart probe only without provisioning or pushing"
+        required: false
+        default: false
+        type: boolean
+      push:
+        description: "Push built image to GHCR and record build state"
+        required: false
+        default: true
+        type: boolean
+      retention_count:
+        description: "Number of tagged versions to keep on GHCR (in addition to latest)"
+        required: false
+        default: 14
+        type: number
+
+jobs:
+  build-and-push:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 180
+    concurrency:
+      group: build-${{ inputs.image_name }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Resolve image tags
+        id: meta
+        env:
+          IMAGE_NAME: ${{ inputs.image_name }}
+        run: |
+          set -euo pipefail
+          OWNER="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          IMAGE_REF="ghcr.io/${OWNER}/${IMAGE_NAME}"
+          DATE_TAG="$(date -u +%Y-%m-%d)"
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          PRIMARY_TAG="${DATE_TAG}-${SHORT_SHA}"
+
+          {
+            echo "image_ref=${IMAGE_REF}"
+            echo "date_tag=${DATE_TAG}"
+            echo "short_sha=${SHORT_SHA}"
+            echo "primary_tag=${PRIMARY_TAG}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Build, smoke-test, and push Tart OCI image
+        id: build
+        env:
+          IMAGE_NAME: ${{ inputs.image_name }}
+          IMAGE_REF: ${{ steps.meta.outputs.image_ref }}
+          PRIMARY_TAG: ${{ steps.meta.outputs.primary_tag }}
+          DATE_TAG: ${{ steps.meta.outputs.date_tag }}
+          BASE_IMAGE_OVERRIDE: ${{ inputs.base_image }}
+          PROBE_ONLY: ${{ inputs.probe_only }}
+          PUSH: ${{ inputs.push }}
+          RECLAIM_DISK: "true"
+          REVISION: ${{ github.sha }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_PASS: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="${RUNNER_TEMP}/${IMAGE_NAME}-out"
+          echo "out_dir=${OUT_DIR}" >> "${GITHUB_OUTPUT}"
+
+          EXTRA_TAGS="latest ${DATE_TAG}" \
+          OUT_DIR="${OUT_DIR}" \
+            ./scripts/build-tart-image.sh "${IMAGE_NAME}" "${PRIMARY_TAG}" "${IMAGE_REF}"
+
+          if [ -r "${OUT_DIR}/image.env" ]; then
+            # shellcheck disable=SC1091
+            . "${OUT_DIR}/image.env"
+            {
+              echo "digest=${IMAGE_DIGEST:-}"
+              echo "base_ref=${BASE_REF:-}"
+            } >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Upload build evidence artifacts
+        if: ${{ always() && !inputs.probe_only }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.image_name }}-${{ steps.meta.outputs.primary_tag }}
+          path: ${{ steps.build.outputs.out_dir }}
+          if-no-files-found: ignore
+          retention-days: 90
+
+      - name: Prune old GHCR image versions
+        if: ${{ inputs.push && !inputs.probe_only }}
+        uses: dataaxiom/ghcr-cleanup-action@v1
+        with:
+          packages: ${{ inputs.image_name }}
+          keep-n-tagged: ${{ inputs.retention_count }}
+          exclude-tags: latest
+          delete-untagged: true
+
+      - name: Record build state (resets 60-day cron timer)
+        if: ${{ inputs.push && !inputs.probe_only }}
+        env:
+          IMAGE_NAME: ${{ inputs.image_name }}
+          PRIMARY_TAG: ${{ steps.meta.outputs.primary_tag }}
+          DATE_TAG: ${{ steps.meta.outputs.date_tag }}
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+          BASE_REF: ${{ steps.build.outputs.base_ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p state
+          cat <<EOF > "state/${IMAGE_NAME}.txt"
+          image=${IMAGE_NAME}
+          built_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          tag=${PRIMARY_TAG}
+          date_tag=${DATE_TAG}
+          base=${BASE_REF:-unknown}
+          digest=${IMAGE_DIGEST}
+          EOF
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "state/${IMAGE_NAME}.txt"
+
+          if git diff --cached --quiet; then
+            echo "No state changes to commit."
+            exit 0
+          fi
+
+          git commit -m "chore(${IMAGE_NAME}): record build ${PRIMARY_TAG}"
+
+          PUSHED=0
+          for attempt in 1 2 3; do
+            if git pull --rebase origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}"; then
+              PUSHED=1
+              break
+            fi
+            echo "Push attempt ${attempt} failed; retrying..."
+            sleep 3
+          done
+          if [ "${PUSHED}" -ne 1 ]; then
+            echo "Failed to push build state after 3 attempts." >&2
+            exit 1
+          fi

@@ -1,0 +1,45 @@
+name: Build macos-rust
+
+on:
+  schedule:
+    # 08:47 UTC on the 1st of each month (avoids the :00 scheduler peak)
+    - cron: "47 8 1 * *"
+  workflow_dispatch:
+    inputs:
+      probe_only:
+        description: "Run offline APFS/Tart probe only (skip provisioning and push)"
+        required: false
+        default: false
+        type: boolean
+      push:
+        description: "Push built image to GHCR and record build state"
+        required: false
+        default: true
+        type: boolean
+      base_image:
+        description: "Optional base image override (defaults to BASE_IMAGE in image.env)"
+        required: false
+        default: ""
+        type: string
+  push:
+    branches:
+      - main
+    paths:
+      - "images/macos-rust/**"
+      - "scripts/build-tart-image.sh"
+      - ".github/workflows/macos-rust.yml"
+      - ".github/workflows/_build-tart-image.yml"
+
+jobs:
+  build:
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/_build-tart-image.yml
+    with:
+      image_name: macos-rust
+      runner: macos-26
+      base_image: ${{ inputs.base_image || '' }}
+      probe_only: ${{ inputs.probe_only == true }}
+      push: ${{ github.event_name != 'workflow_dispatch' || inputs.push != false }}
+      retention_count: 14

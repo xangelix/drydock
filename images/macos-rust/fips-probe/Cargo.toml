@@ -1,0 +1,14 @@
+# Smoke-test crate for macos-rust: builds the AWS-LC FIPS module from source
+# using the image's toolchain and verifies FIPS mode and a SHA-256 KAT.
+[package]
+name = "fips-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+aws-lc-rs = { version = "=1.19.0", default-features = false, features = ["fips"] }
+aws-lc-fips-sys = "=0.14.4"
+
+[profile.release]
+strip = false

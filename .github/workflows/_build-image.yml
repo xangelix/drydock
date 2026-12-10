@@ -1,0 +1,223 @@
+name: Reusable OCI Image Builder (Podman)
+
+on:
+  workflow_call:
+    inputs:
+      image_name:
+        description: "Folder under images/ and GHCR package name"
+        required: true
+        type: string
+      upstream_repo:
+        description: "Optional upstream GitHub repo (owner/repo) for commit tagging"
+        required: false
+        default: ""
+        type: string
+      upstream_branch:
+        description: "Upstream branch to track when upstream_repo is set"
+        required: false
+        default: "main"
+        type: string
+      platform:
+        description: "Target build platform"
+        required: false
+        default: "linux/amd64"
+        type: string
+      smoke_test_args:
+        description: "Optional arguments passed to 'podman run --rm <image>' before pushing"
+        required: false
+        default: ""
+        type: string
+      retention_count:
+        description: "Number of tagged versions to keep on GHCR (in addition to latest)"
+        required: false
+        default: 14
+        type: number
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    concurrency:
+      group: build-${{ inputs.image_name }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Resolve upstream metadata
+        id: meta
+        env:
+          IMAGE_NAME: ${{ inputs.image_name }}
+          UPSTREAM_REPO: ${{ inputs.upstream_repo }}
+          UPSTREAM_BRANCH: ${{ inputs.upstream_branch }}
+        run: |
+          set -euo pipefail
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          IMAGE_REF="ghcr.io/${OWNER}/${IMAGE_NAME}"
+          DATE_TAG="$(date -u +%Y-%m-%d)"
+          CREATED_ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+          FULL_SHA=""
+          SHORT_SHA=""
+
+          if [[ -n "${UPSTREAM_REPO}" ]]; then
+            FULL_SHA="$(git ls-remote "https://github.com/${UPSTREAM_REPO}.git" "refs/heads/${UPSTREAM_BRANCH}" | awk '{print $1}')"
+            if [[ -z "${FULL_SHA}" ]]; then
+              echo "Failed to resolve ${UPSTREAM_REPO}@${UPSTREAM_BRANCH}" >&2
+              exit 1
+            fi
+            SHORT_SHA="${FULL_SHA:0:7}"
+          fi
+
+          {
+            echo "image_ref=${IMAGE_REF}"
+            echo "date_tag=${DATE_TAG}"
+            echo "created_iso=${CREATED_ISO}"
+            echo "full_sha=${FULL_SHA}"
+            echo "short_sha=${SHORT_SHA}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Log in to GHCR
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          podman --version
+          printf '%s' "${GITHUB_TOKEN}" | podman login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+
+      - name: Build OCI image with Podman
+        env:
+          IMAGE_NAME: ${{ inputs.image_name }}
+          UPSTREAM_REPO: ${{ inputs.upstream_repo }}
+          PLATFORM: ${{ inputs.platform }}
+          CREATED_ISO: ${{ steps.meta.outputs.created_iso }}
+          FULL_SHA: ${{ steps.meta.outputs.full_sha }}
+        run: |
+          set -euo pipefail
+          BUILD_CMD=(
+            podman build
+            --format oci
+            --platform "${PLATFORM}"
+            --pull=always
+            --no-cache
+            --file "images/${IMAGE_NAME}/Containerfile"
+            --label "org.opencontainers.image.title=${IMAGE_NAME}"
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}"
+            --label "org.opencontainers.image.created=${CREATED_ISO}"
+            --label "org.opencontainers.image.revision=${FULL_SHA:-${GITHUB_SHA}}"
+          )
+
+          if [[ -n "${UPSTREAM_REPO}" ]]; then
+            BUILD_CMD+=(
+              --label "org.opencontainers.image.url=https://github.com/${UPSTREAM_REPO}"
+              --build-arg "UPSTREAM_REF=${FULL_SHA}"
+            )
+          fi
+
+          BUILD_CMD+=(-t "localhost/${IMAGE_NAME}:build" "images/${IMAGE_NAME}")
+          "${BUILD_CMD[@]}"
+
+      - name: Smoke-test built image
+        if: ${{ inputs.smoke_test_args != '' }}
+        env:
+          IMAGE_NAME: ${{ inputs.image_name }}
+          SMOKE_TEST_ARGS: ${{ inputs.smoke_test_args }}
+        run: |
+          set -euo pipefail
+          read -r -a TEST_ARGS <<< "${SMOKE_TEST_ARGS}"
+          podman run --rm "localhost/${IMAGE_NAME}:build" "${TEST_ARGS[@]}"
+
+      - name: Push OCI tags to GHCR
+        id: push
+        env:
+          IMAGE_NAME: ${{ inputs.image_name }}
+          IMAGE_REF: ${{ steps.meta.outputs.image_ref }}
+          DATE_TAG: ${{ steps.meta.outputs.date_tag }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+        run: |
+          set -euo pipefail
+          TAGS=(
+            "${IMAGE_REF}:latest"
+            "${IMAGE_REF}:${DATE_TAG}"
+          )
+          if [[ -n "${SHORT_SHA}" ]]; then
+            TAGS+=(
+              "${IMAGE_REF}:${DATE_TAG}-${SHORT_SHA}"
+              "${IMAGE_REF}:${SHORT_SHA}"
+            )
+          fi
+
+          DIGEST_FILE="$(mktemp)"
+          trap 'rm -f "${DIGEST_FILE}"' EXIT
+
+          for idx in "${!TAGS[@]}"; do
+            echo "Pushing ${TAGS[${idx}]}..."
+            if [[ "${idx}" -eq 0 ]]; then
+              podman push --digestfile "${DIGEST_FILE}" "localhost/${IMAGE_NAME}:build" "docker://${TAGS[${idx}]}"
+            else
+              podman push "localhost/${IMAGE_NAME}:build" "docker://${TAGS[${idx}]}"
+            fi
+          done
+
+          echo "digest=$(cat "${DIGEST_FILE}")" >> "${GITHUB_OUTPUT}"
+
+      - name: Prune old GHCR image versions
+        uses: dataaxiom/ghcr-cleanup-action@v1
+        with:
+          packages: ${{ inputs.image_name }}
+          keep-n-tagged: ${{ inputs.retention_count }}
+          exclude-tags: latest
+          delete-untagged: true
+
+      - name: Record build state (resets 60-day cron timer)
+        env:
+          IMAGE_NAME: ${{ inputs.image_name }}
+          UPSTREAM_REPO: ${{ inputs.upstream_repo }}
+          FULL_SHA: ${{ steps.meta.outputs.full_sha }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          DATE_TAG: ${{ steps.meta.outputs.date_tag }}
+          IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          mkdir -p state
+          cat <<EOF > "state/${IMAGE_NAME}.txt"
+          image=${IMAGE_NAME}
+          built_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          date_tag=${DATE_TAG}
+          upstream_repo=${UPSTREAM_REPO:-none}
+          upstream_sha=${FULL_SHA:-none}
+          upstream_short_sha=${SHORT_SHA:-none}
+          digest=${IMAGE_DIGEST}
+          EOF
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "state/${IMAGE_NAME}.txt"
+
+          if git diff --cached --quiet; then
+            echo "No state changes to commit."
+            exit 0
+          fi
+
+          MSG="chore(${IMAGE_NAME}): record build ${DATE_TAG}"
+          if [[ -n "${SHORT_SHA}" ]]; then
+            MSG="${MSG} (${SHORT_SHA})"
+          fi
+          git commit -m "${MSG}"
+
+          PUSHED=0
+          for attempt in 1 2 3; do
+            if git pull --rebase origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}"; then
+              PUSHED=1
+              break
+            fi
+            echo "Push attempt ${attempt} failed; retrying..."
+            sleep 3
+          done
+          if [[ "${PUSHED}" -ne 1 ]]; then
+            echo "Failed to push build state after 3 attempts." >&2
+            exit 1
+          fi

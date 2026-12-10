@@ -1,7 +1,7 @@
 image=arch-vulkan-llamacpp
-built_utc=2026-12-10T21:52:31Z
+built_utc=2026-12-10T22:37:32Z
 date_tag=2026-12-10
 upstream_repo=ggml-org/llama.cpp
-upstream_sha=17f0240b2d22a905f393292cbe6c27a12ac8336b
-upstream_short_sha=17f0240
-digest=sha256:792349a29ef22728a14512f29de7bfc532462faed01141788c2965943cfa9ce4
+upstream_sha=62e9a6c5690a52758c4c0e0ae2512b3f5ddb6d1c
+upstream_short_sha=62e9a6c
+digest=sha256:e15a5e0f5177af17c9dc7f4c63eba0b016bda134b3a8ca3d108ccad7be019b2e

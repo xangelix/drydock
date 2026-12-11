@@ -105,7 +105,7 @@ restore_host_paths() {
     if [ "${SWAPPED_LOCAL}" = 1 ]; then
         sudo -n find /usr/local -mindepth 1 -maxdepth 1 -exec rm -rf {} + || true
         if [ -d "${WORK}/usr-local.runner" ]; then
-            sudo -n /usr/bin/ditto "${WORK}/usr-local.runner" /usr/local || true
+            sudo -n find "${WORK}/usr-local.runner" -mindepth 1 -maxdepth 1 -exec mv {} /usr/local/ \; || true
         fi
         SWAPPED_LOCAL=0
     fi
@@ -144,7 +144,7 @@ cleanup() {
         tart delete "${VM_NAME}" >/dev/null 2>&1 || true
         CREATED_VM=0
     fi
-    rm -rf "${WORK}"
+    sudo -n rm -rf "${WORK}" || rm -rf "${WORK}" || true
     exit "${rc}"
 }
 trap cleanup EXIT
@@ -451,6 +451,8 @@ sync_dir_to_guest() {
     local src="$1" dst="$2" owner="$3"
     local parent
     parent="$(dirname "${dst}")"
+    # Remove any runtime UNIX domain sockets before ditto (ditto fails on type=s).
+    sudo -n find "${src}" -type s -delete
     sudo -n mkdir -p "${parent}"
     sudo -n rm -rf "${dst}.new" "${dst}.old"
     sudo -n /usr/bin/ditto "${src}" "${dst}.new"
@@ -538,14 +540,19 @@ say "Staging guest /opt/homebrew, /Users/admin, and /usr/local onto host paths"
 sudo -n mv /opt/homebrew /opt/homebrew.runner
 SWAPPED_HOMEBREW=1
 
-# /usr is SIP-protected, so swap the contents inside /usr/local rather than renaming /usr/local itself.
+# /usr is SIP-protected, so move the top-level children inside /usr/local (O(1) rename on APFS)
+# rather than renaming /usr/local itself or copying gigabytes of runner modules.
 mkdir -p "${WORK}/usr-local.runner"
-if [ -d /usr/local ]; then
-    sudo -n /usr/bin/ditto /usr/local "${WORK}/usr-local.runner"
-fi
-SWAPPED_LOCAL=1
 sudo -n mkdir -p /usr/local
-sudo -n find /usr/local -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+sudo -n find /usr/local -mindepth 1 -maxdepth 1 -exec mv {} "${WORK}/usr-local.runner/" \;
+SWAPPED_LOCAL=1
+
+# Strip any stale UNIX domain sockets left by the base image build (e.g. ~/.ssh/agent/*),
+# because ditto exits non-zero with "Operation not supported on socket".
+sudo -n find "${DATA_MOUNT}/opt/homebrew" "${DATA_MOUNT}/Users/admin" -type s -delete
+if [ -d "${DATA_MOUNT}/usr/local" ]; then
+    sudo -n find "${DATA_MOUNT}/usr/local" -type s -delete
+fi
 
 sudo -n /usr/bin/ditto "${DATA_MOUNT}/opt/homebrew" /opt/homebrew
 sudo -n /usr/bin/ditto "${DATA_MOUNT}/Users/admin" /Users/admin

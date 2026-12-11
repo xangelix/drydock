@@ -1,0 +1,7 @@
+image=arch/vulkan
+built_utc=2026-12-11T16:06:34Z
+date_tag=2026-12-11
+upstream_repo=none
+upstream_sha=none
+upstream_short_sha=none
+digest=sha256:0b1afe7c420a2b18bf130e03b82ecdf9ad4538b4e8a9b2a998ca0a7ab3d367ab

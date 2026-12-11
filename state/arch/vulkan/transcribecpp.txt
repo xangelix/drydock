@@ -1,0 +1,7 @@
+image=arch/vulkan/transcribecpp
+built_utc=2026-12-11T16:14:20Z
+date_tag=2026-12-11
+upstream_repo=handy-computer/transcribe.cpp
+upstream_sha=fcdf11ce393741db1bf7a84c9d3b6d74c6684866
+upstream_short_sha=fcdf11c
+digest=sha256:79284ea1d17d25c9674a0ca762ce0debdd7e7923b48c8980e0ed96ebf3ef9f5e

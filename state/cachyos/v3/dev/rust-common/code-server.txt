@@ -1,0 +1,7 @@
+image=cachyos/v3/dev/rust-common/code-server
+built_utc=2026-12-11T17:14:32Z
+date_tag=2026-12-11
+upstream_repo=none
+upstream_sha=none
+upstream_short_sha=none
+digest=sha256:2e49a0aaa05dfd3ff7a52081e0ef3f6822f20ddd724accaac5996c7d115c5180

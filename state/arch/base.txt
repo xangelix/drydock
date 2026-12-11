@@ -1,7 +1,7 @@
 image=arch/base
-built_utc=2026-12-11T16:18:42Z
+built_utc=2026-12-11T16:44:29Z
 date_tag=2026-12-11
 upstream_repo=none
 upstream_sha=none
 upstream_short_sha=none
-digest=sha256:b34559e343df30ff193f37c0469cdc1f505a086b42b965c12369826c1db70c9d
+digest=sha256:037f831805c87f1a7a884e9b6b25adf8ce27f964a55364d68a256f1ad3ad94e2

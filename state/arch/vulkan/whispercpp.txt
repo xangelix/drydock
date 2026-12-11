@@ -1,0 +1,7 @@
+image=arch/vulkan/whispercpp
+built_utc=2026-12-11T16:12:39Z
+date_tag=2026-12-11
+upstream_repo=ggml-org/whisper.cpp
+upstream_sha=c331e9ca30b539cb5104150cabd654b6d6cd011c
+upstream_short_sha=c331e9c
+digest=sha256:3ee776b4585e77fc1970ebcec4410f722a68fb6cd031e78a6c5bae5870fb8de2

@@ -1,7 +1,7 @@
 image=cachyos/v4/base
-built_utc=2026-12-11T16:06:00Z
+built_utc=2026-12-11T16:45:19Z
 date_tag=2026-12-11
 upstream_repo=none
 upstream_sha=none
 upstream_short_sha=none
-digest=sha256:a81df536a45becd5e84e170403da28b69a4fe07080736971100c800745aba1fd
+digest=sha256:f8a611b80280f5afc80d21d4267268483c95a44dc0c60ac4f8ce3fadb75ef615

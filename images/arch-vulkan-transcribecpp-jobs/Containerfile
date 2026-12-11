@@ -1,0 +1,78 @@
+ARG BASE_IMAGE=ghcr.io/xangelix/arch-vulkan-transcribecpp:latest
+
+FROM ${BASE_IMAGE} AS transcribecpp
+
+FROM ghcr.io/archlinux/archlinux:base-devel AS builder
+
+# capstan (the job server) is this image's tracked upstream; transcribe.cpp comes from
+# the base image (its exact commit is in /opt/transcribe/REVISION).
+ARG UPSTREAM_REPO=https://github.com/xangelix/capstan.git
+ARG UPSTREAM_REF=main
+ARG TRANSCRIBECPP_REPO=https://github.com/handy-computer/transcribe.cpp.git
+
+RUN pacman -Syu --noconfirm --needed \
+        rust \
+        git \
+        vulkan-icd-loader && \
+    pacman -Scc --noconfirm
+
+COPY --from=transcribecpp /opt/transcribe /opt/transcribe
+
+WORKDIR /src/capstan
+RUN git init && \
+    git remote add origin "${UPSTREAM_REPO}" && \
+    git fetch --depth 1 origin "${UPSTREAM_REF}" && \
+    git checkout --detach FETCH_HEAD && \
+    cargo build --release --locked --bin capstan && \
+    install -D -m 0755 target/release/capstan /out/capstan
+
+# The runners link the base image's libtranscribe (TRANSCRIBE_DIR), with the
+# Rust binding taken from the same transcribe.cpp commit.
+COPY runner /src/runner
+WORKDIR /src/runner
+RUN git init transcribe.cpp && \
+    git -C transcribe.cpp remote add origin "${TRANSCRIBECPP_REPO}" && \
+    git -C transcribe.cpp fetch --depth 1 origin "$(cat /opt/transcribe/REVISION)" && \
+    git -C transcribe.cpp checkout --detach FETCH_HEAD && \
+    TRANSCRIBE_DIR=/opt/transcribe cargo build --release && \
+    install -m 0755 target/release/asr target/release/diarize /out/
+
+FROM ${BASE_IMAGE}
+
+# ffmpeg decodes any input to the 16 kHz mono the models take.
+RUN pacman -Syu --noconfirm --needed ffmpeg && \
+    pacman -Scc --noconfirm && \
+    rm -rf /var/cache/pacman/pkg/* /var/lib/pacman/sync/*
+
+COPY --from=builder /out/ /usr/local/bin/
+
+# Same uid as capstan's own image. Fresh named volumes mounted on these
+# directories inherit the ownership.
+RUN mkdir -p /scratch /models && chown 65532:65532 /scratch /models
+
+RUN set -eu; \
+    for f in /usr/local/bin/capstan /usr/local/bin/asr /usr/local/bin/diarize; do \
+        out="$(ldd "$f" 2>&1)" || { printf '%s\n' "$out" >&2; exit 1; }; \
+        if printf '%s\n' "$out" | grep -q 'not found'; then \
+            printf 'Missing shared library for %s:\n%s\n' "$f" "$out" >&2; \
+            exit 1; \
+        fi; \
+    done
+
+USER 65532:65532
+
+# Persistent workers: each loads its model once and keeps the weights in
+# (GPU) memory between jobs. Pick the service at deploy time:
+#   JOB_COMMAND=/usr/local/bin/asr       speech recognition (Cohere Transcribe 2.0)
+#   JOB_COMMAND=/usr/local/bin/diarize   diarization (Nemotron 3 Diarization)
+# Each runner downloads its pinned default model into /models on first start.
+ENV LISTEN_ADDR=0.0.0.0:8080 \
+    SCRATCH_DIR=/scratch \
+    MODEL_CACHE_DIR=/models \
+    JOB_MODE=worker \
+    DEVICE=auto
+
+# OCI images carry no HEALTHCHECK; in compose use
+#   healthcheck: { test: ["CMD", "/usr/local/bin/capstan", "healthcheck"] }
+EXPOSE 8080
+ENTRYPOINT ["/usr/local/bin/capstan"]

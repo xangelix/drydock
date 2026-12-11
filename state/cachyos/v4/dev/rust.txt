@@ -1,0 +1,7 @@
+image=cachyos/v4/dev/rust
+built_utc=2026-12-11T16:51:21Z
+date_tag=2026-12-11
+upstream_repo=none
+upstream_sha=none
+upstream_short_sha=none
+digest=sha256:103da298f6cbaeb1fa2b68e99ba69c578e63565296b810753019cbcaa6c7a9dc

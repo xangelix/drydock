@@ -1,0 +1,6 @@
+image=macos-rust
+built_utc=2026-12-11T04:41:50Z
+tag=2026-12-11-fd96d1a
+date_tag=2026-12-11
+base=ghcr.io/cirruslabs/macos-tahoe-base@sha256:f747a1980f560701c3f91ea5559371df4d12d2ff78a4b0bf34ba2d48135bb51a
+digest=sha256:c0fb1f8dbc207a7c9d9d2bc9db842d64c383c0a408790e5c1eddefd33f5f3512

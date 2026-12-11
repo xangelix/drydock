@@ -1,7 +1,7 @@
 image=cachyos/v4/vulkan/transcribecpp
-built_utc=2026-12-11T16:53:48Z
+built_utc=2026-12-11T18:43:24Z
 date_tag=2026-12-11
 upstream_repo=handy-computer/transcribe.cpp
 upstream_sha=fcdf11ce393741db1bf7a84c9d3b6d74c6684866
 upstream_short_sha=fcdf11c
-digest=sha256:acf61c33aa9588afd813051f0707488af8eb4595c504ee3d6ebfcae568b5c7d9
+digest=sha256:07bfc79c469d0223e3d1eac8cb276dbe2e02519e5fbea87adcbc855ad460f3b2

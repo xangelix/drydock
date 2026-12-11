@@ -1,7 +1,7 @@
 image=cachyos/v4/vulkan/transcribecpp/jobs
-built_utc=2026-12-11T16:21:30Z
+built_utc=2026-12-11T16:59:55Z
 date_tag=2026-12-11
 upstream_repo=xangelix/capstan
 upstream_sha=87152e07d5a20043776b90ac4b2ea698fc4d0363
 upstream_short_sha=87152e0
-digest=sha256:5066b40db2ed30c1b768c518b860384675a6819905439d25012edda0e894d9a7
+digest=sha256:06f67d9362bb6e4a9d2fb888df0f71d6c551f1ccd785bff15563b80b64e7c254

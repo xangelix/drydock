@@ -1,7 +1,7 @@
 image=cachyos/v4/dev/rust-common
-built_utc=2026-12-11T17:14:12Z
+built_utc=2026-12-11T19:02:11Z
 date_tag=2026-12-11
 upstream_repo=none
 upstream_sha=none
 upstream_short_sha=none
-digest=sha256:382513e6172ec7b2f188dd1802998960eeb133a5797a631281316de2ed2526e7
+digest=sha256:960002c92937eef3d0e791366df00b62de6cd4642f59baa692f6c633997627c3

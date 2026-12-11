@@ -5,31 +5,38 @@ FROM ${BASE_IMAGE}
 ENV ROCM_HOME=/opt/rocm
 ENV PATH="${PATH}:${ROCM_HOME}/bin"
 
-RUN paru -Syu --noconfirm --skipreview \
+# Split ROCm installation into balanced layers so Podman's overlay-commit peak
+# disk footprint stays well below CI runner limits without increasing image size.
+RUN paru -Syu --noconfirm --skipreview --needed \
         openblas \
         cblas \
         clblast \
         hip-runtime-amd \
         hsakmt-roct \
-        hipblas \
         hsa-rocr \
-        rocblas \
         rocm-llvm \
         rocm-device-libs \
         rocminfo \
+        comgr \
+        rocm-opencl-runtime && \
+    sudo rm -rf /var/cache/pacman/pkg/* /var/lib/pacman/sync/* "${HOME}/.cache/paru"
+
+RUN paru -Syu --noconfirm --skipreview --needed \
+        hipblas \
+        rocblas \
         rocprim \
         rocsolver \
-        comgr \
         rocsparse \
-        rocm-opencl-runtime \
         rocthrust \
         hipsparse \
         rocrand \
         hipcub \
-        hipblaslt \
-        nvtop \
-        btop \
+        hipblaslt && \
+    sudo rm -rf /var/cache/pacman/pkg/* /var/lib/pacman/sync/* "${HOME}/.cache/paru"
+
+RUN paru -Syu --noconfirm --skipreview --needed \
         python-pytorch-opt-rocm \
-        uv && \
-    sudo pacman -Scc --noconfirm && \
+        uv \
+        nvtop \
+        btop && \
     sudo rm -rf /var/cache/pacman/pkg/* /var/lib/pacman/sync/* "${HOME}/.cache/paru"

@@ -67,6 +67,11 @@ on:
         required: false
         default: ""
         type: string
+      reclaim_disk:
+        description: "Reclaim runner root disk space before building large images (e.g. ROCm)"
+        required: false
+        default: false
+        type: boolean
       retention_count:
         description: "Number of tagged versions to keep on GHCR (in addition to latest)"
         required: false
@@ -96,6 +101,32 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+
+      - name: Reclaim runner disk space
+        if: ${{ inputs.reclaim_disk }}
+        run: |
+          set -euo pipefail
+          echo "=== Disk space before cleanup ==="
+          df -h /
+          sudo rm -rf \
+            /usr/local/lib/android \
+            /opt/hostedtoolcache/CodeQL \
+            /opt/ghc \
+            /usr/local/.ghcup \
+            /usr/share/dotnet \
+            /usr/share/swift \
+            /usr/local/share/boost \
+            /opt/az \
+            /usr/lib/jvm \
+            /usr/share/miniconda \
+            /usr/local/julia* \
+            /usr/local/share/chromium \
+            /usr/local/share/powershell
+          if command -v docker >/dev/null 2>&1; then
+            sudo docker system prune -af --volumes || true
+          fi
+          echo "=== Disk space after cleanup ==="
+          df -h /
 
       - name: Download prebuilt artifacts
         if: ${{ inputs.prebuilt_artifact != '' }}

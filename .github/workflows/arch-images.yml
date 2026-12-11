@@ -512,6 +512,7 @@ jobs:
       image_name: arch/rocm
       recipe: rocm
       build_args: "BASE_IMAGE=ghcr.io/${{ needs.verify-scripts.outputs.owner }}/arch/dev:latest"
+      reclaim_disk: true
       smoke_test_args: "ls -l /opt/rocm/bin/rocminfo /usr/bin/uv"
       retention_count: 14
 

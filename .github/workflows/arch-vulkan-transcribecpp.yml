@@ -1,0 +1,32 @@
+name: Build arch-vulkan-transcribecpp
+
+on:
+  workflow_run:
+    workflows:
+      - "Build arch-vulkan"
+    types:
+      - completed
+    branches:
+      - main
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "images/arch-vulkan-transcribecpp/**"
+      - ".github/workflows/arch-vulkan-transcribecpp.yml"
+      - ".github/workflows/_build-image.yml"
+
+jobs:
+  build:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/_build-image.yml
+    with:
+      image_name: arch-vulkan-transcribecpp
+      upstream_repo: handy-computer/transcribe.cpp
+      upstream_branch: main
+      smoke_test_args: "--help"
+      retention_count: 14

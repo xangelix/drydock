@@ -1,0 +1,70 @@
+ARG BASE_IMAGE=ghcr.io/xangelix/arch-vulkan:latest
+
+FROM ghcr.io/archlinux/archlinux:base-devel AS builder
+
+ARG UPSTREAM_REPO=https://github.com/handy-computer/transcribe.cpp.git
+ARG UPSTREAM_REF=main
+
+RUN pacman -Syu --noconfirm --needed \
+        cmake \
+        ninja \
+        git \
+        shaderc \
+        vulkan-headers \
+        spirv-headers \
+        vulkan-icd-loader && \
+    pacman -Scc --noconfirm
+
+WORKDIR /src
+
+RUN git init && \
+    git remote add origin "${UPSTREAM_REPO}" && \
+    git fetch --depth 1 origin "${UPSTREAM_REF}" && \
+    git checkout --detach FETCH_HEAD
+
+# A portable install under /opt/transcribe: shared libtranscribe + ggml, the
+# backends as loadable modules beside it (Vulkan, and every x86 CPU tier, so
+# the image runs on any host CPU), headers, and the transcribe-link.json
+# manifest that the Rust binding (transcribe-cpp-sys) links against when
+# TRANSCRIBE_DIR points here. REVISION records the commit, so consumers can
+# build the binding from the same source.
+RUN cmake -B build -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/opt/transcribe \
+        -DTRANSCRIBE_INSTALL=ON \
+        -DTRANSCRIBE_BUILD_SHARED=ON \
+        -DTRANSCRIBE_GGML_BACKEND_DL=ON \
+        -DGGML_NATIVE=OFF \
+        -DGGML_CPU_ALL_VARIANTS=ON \
+        -DTRANSCRIBE_X86_CONSERVATIVE=ON \
+        -DTRANSCRIBE_VULKAN=ON \
+        -DTRANSCRIBE_BUILD_EXAMPLES=ON \
+        -DTRANSCRIBE_BUILD_TOOLS=ON \
+        -DTRANSCRIBE_BUILD_TESTS=OFF && \
+    cmake --build build -j "$(nproc)" && \
+    cmake --install build && \
+    install -D -m 0755 -t /opt/transcribe/bin build/bin/transcribe-cli build/bin/transcribe-quantize && \
+    git rev-parse HEAD > /opt/transcribe/REVISION && \
+    test -f /opt/transcribe/lib/transcribe-link.json && \
+    ls /opt/transcribe/lib/libggml-vulkan.so /opt/transcribe/lib/libggml-cpu-*.so >/dev/null
+
+FROM ${BASE_IMAGE}
+
+COPY --from=builder /opt/transcribe /opt/transcribe
+
+ENV PATH="/opt/transcribe/bin:${PATH}" \
+    LD_LIBRARY_PATH=/opt/transcribe/lib
+
+# Verify shared library and symbol-version resolution (including dlopen'd backends)
+# against the arch-vulkan runtime base image.
+RUN set -eu; \
+    for f in /opt/transcribe/bin/transcribe-cli /opt/transcribe/lib/libtranscribe.so \
+             /opt/transcribe/lib/libggml-vulkan.so /opt/transcribe/lib/libggml-cpu-*.so; do \
+        out="$(ldd "$f" 2>&1)" || { printf '%s\n' "$out" >&2; exit 1; }; \
+        if printf '%s\n' "$out" | grep -q 'not found'; then \
+            printf 'Missing shared library for %s:\n%s\n' "$f" "$out" >&2; \
+            exit 1; \
+        fi; \
+    done
+
+ENTRYPOINT ["/opt/transcribe/bin/transcribe-cli"]

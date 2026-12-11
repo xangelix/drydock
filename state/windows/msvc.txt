@@ -1,5 +1,5 @@
 image=windows/msvc
-built_utc=2026-12-11T19:36:59Z
-tag=2026-12-11-1fc1fbb
+built_utc=2026-12-11T22:41:36Z
+tag=2026-12-11-103825c
 date_tag=2026-12-11
-digest=sha256:9e8f04cfc32d063de19b60adf8ca6707d3eaef49879086b6b325eaeee9d30c70
+digest=sha256:311f160dc44bcb738b823d6c14f3f11f302d85a1d2bea601873d0d4458ca9c6a

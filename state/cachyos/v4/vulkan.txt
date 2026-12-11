@@ -1,0 +1,7 @@
+image=cachyos/v4/vulkan
+built_utc=2026-12-11T16:06:41Z
+date_tag=2026-12-11
+upstream_repo=none
+upstream_sha=none
+upstream_short_sha=none
+digest=sha256:d8f74b3f867da8b2f0dc031609112d065482cc26dedd4395850325d339afaa09

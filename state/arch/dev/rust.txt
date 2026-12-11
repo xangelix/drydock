@@ -1,0 +1,7 @@
+image=arch/dev/rust
+built_utc=2026-12-11T16:09:56Z
+date_tag=2026-12-11
+upstream_repo=none
+upstream_sha=none
+upstream_short_sha=none
+digest=sha256:f2c0b5e4177e7caa3fb79e77cc39207fe82ef0798b819a1ab68e30fe25e5de70

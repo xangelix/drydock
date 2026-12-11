@@ -20,8 +20,15 @@ RUN --mount=type=bind,from=init,target=/tmp/init,readonly \
     if [ "${CACHYOS_ARCH}" = "v3" ] || /lib64/ld-linux-x86-64.so.2 --help 2>/dev/null | grep -q 'x86-64-v4 (supported'; then \
         pacman -Syu --noconfirm; \
     else \
-        echo "Host CPU lacks x86-64-v4; upgrading packages without chroot scriptlets and refreshing ldconfig statically."; \
-        pacman -Syu --noconfirm --noscriptlet --hookdir /dev/null; \
+        echo "Host CPU lacks x86-64-v4; upgrading packages without chroot scriptlets/hooks and refreshing ldconfig statically."; \
+        mkdir -p /tmp/cachy-work/masked-hooks; \
+        for h in /usr/share/libalpm/hooks/*.hook; do \
+            [ -e "${h}" ] && ln -sf /dev/null "/tmp/cachy-work/masked-hooks/${h##*/}"; \
+        done; \
+        sed -E 's/^[[:space:]]*Architecture[[:space:]]*=.*/Architecture = x86_64 x86_64_v3 x86_64_v4/' \
+            /etc/pacman.conf > /tmp/cachy-work/pacman.conf; \
+        pacman --config /tmp/cachy-work/pacman.conf -Syu --noconfirm \
+            --noscriptlet --hookdir /tmp/cachy-work/masked-hooks; \
         /tmp/cachy-work/ldconfig; \
     fi
 

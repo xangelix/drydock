@@ -61,17 +61,6 @@ COPY --from=artifacts /out/ /app/
 ENV PATH="/app:${PATH}" \
     LD_LIBRARY_PATH=/app
 
-# Verify shared library and symbol-version resolution (including dlopen'd backends)
-# against the chosen Vulkan runtime base image.
-RUN set -eu; \
-    for f in /app/whisper-server /app/whisper-cli /app/libggml-vulkan.so /app/libggml-cpu-*.so; do \
-        out="$(ldd "$f" 2>&1)" || { printf '%s\n' "$out" >&2; exit 1; }; \
-        if printf '%s\n' "$out" | grep -q 'not found'; then \
-            printf 'Missing shared library for %s:\n%s\n' "$f" "$out" >&2; \
-            exit 1; \
-        fi; \
-    done
-
 EXPOSE 8080
 
 ENTRYPOINT ["/app/whisper-server"]

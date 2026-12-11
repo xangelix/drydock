@@ -3,9 +3,26 @@ ARG BASE_IMAGE=ghcr.io/xangelix/arch/base:latest
 FROM ${BASE_IMAGE}
 
 ARG CACHYOS_ARCH=znver4
+ARG FINAL_USER=root
 
+USER root
+
+# Mount pacman's cache, sync DB, and work dir on tmpfs so zero cache bytes remain
+# in the layer—even when building x86-64-v4/znver4 images on an x86-64-v3 CI CPU
+# where dynamically linked binaries cannot be exec'd after glibc is upgraded.
 RUN --mount=type=bind,from=init,target=/tmp/init,readonly \
-    sh /tmp/init/repo-cachyos.sh "${CACHYOS_ARCH}" && \
-    pacman -Syu --noconfirm && \
-    pacman -Scc --noconfirm && \
-    rm -rf /var/cache/pacman/pkg/* /var/lib/pacman/sync/*
+    --mount=type=tmpfs,target=/var/cache/pacman/pkg \
+    --mount=type=tmpfs,target=/var/lib/pacman/sync \
+    --mount=type=tmpfs,target=/tmp/cachy-work \
+    set -eu; \
+    cp /usr/bin/ldconfig /tmp/cachy-work/ldconfig; \
+    sh /tmp/init/repo-cachyos.sh "${CACHYOS_ARCH}"; \
+    if [ "${CACHYOS_ARCH}" = "v3" ] || /lib64/ld-linux-x86-64.so.2 --help 2>/dev/null | grep -q 'x86-64-v4 (supported'; then \
+        pacman -Syu --noconfirm; \
+    else \
+        echo "Host CPU lacks x86-64-v4; upgrading packages without chroot scriptlets and refreshing ldconfig statically."; \
+        pacman -Syu --noconfirm --noscriptlet --hookdir /dev/null; \
+        /tmp/cachy-work/ldconfig; \
+    fi
+
+USER ${FINAL_USER}

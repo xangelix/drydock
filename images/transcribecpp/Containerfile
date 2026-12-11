@@ -60,16 +60,4 @@ COPY --from=artifacts /opt/transcribe /opt/transcribe
 ENV PATH="/opt/transcribe/bin:${PATH}" \
     LD_LIBRARY_PATH=/opt/transcribe/lib
 
-# Verify shared library and symbol-version resolution (including dlopen'd backends)
-# against the arch-vulkan runtime base image.
-RUN set -eu; \
-    for f in /opt/transcribe/bin/transcribe-cli /opt/transcribe/lib/libtranscribe.so \
-             /opt/transcribe/lib/libggml-vulkan.so /opt/transcribe/lib/libggml-cpu-*.so; do \
-        out="$(ldd "$f" 2>&1)" || { printf '%s\n' "$out" >&2; exit 1; }; \
-        if printf '%s\n' "$out" | grep -q 'not found'; then \
-            printf 'Missing shared library for %s:\n%s\n' "$f" "$out" >&2; \
-            exit 1; \
-        fi; \
-    done
-
 ENTRYPOINT ["/opt/transcribe/bin/transcribe-cli"]

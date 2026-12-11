@@ -57,6 +57,16 @@ on:
         required: false
         default: ""
         type: string
+      ldd_check_globs:
+        description: "Optional space-separated binary/library globs verified with ldd inside the built image"
+        required: false
+        default: ""
+        type: string
+      requires_isa:
+        description: "Optional minimum x86-64 ISA level required to execute container binaries (e.g. v4)"
+        required: false
+        default: ""
+        type: string
       retention_count:
         description: "Number of tagged versions to keep on GHCR (in addition to latest)"
         required: false
@@ -209,15 +219,36 @@ jobs:
           BUILD_CMD+=(-t "localhost/${IMAGE_NAME}:build" "images/${RECIPE_DIR}")
           "${BUILD_CMD[@]}"
 
-      - name: Smoke-test built image
-        if: ${{ inputs.smoke_test_args != '' }}
+      - name: Verify dynamic libraries & smoke-test built image
+        if: ${{ inputs.smoke_test_args != '' || inputs.ldd_check_globs != '' }}
         env:
           IMAGE_NAME: ${{ inputs.image_name }}
           SMOKE_TEST_ARGS: ${{ inputs.smoke_test_args }}
+          LDD_CHECK_GLOBS: ${{ inputs.ldd_check_globs }}
+          REQUIRES_ISA: ${{ inputs.requires_isa }}
         run: |
           set -euo pipefail
-          read -r -a TEST_ARGS <<< "${SMOKE_TEST_ARGS}"
-          podman run --rm "localhost/${IMAGE_NAME}:build" "${TEST_ARGS[@]}"
+          if [[ "${REQUIRES_ISA}" == "v4" ]] && ! /lib64/ld-linux-x86-64.so.2 --help 2>/dev/null | grep -q 'x86-64-v4 (supported'; then
+            echo "Runner CPU lacks x86-64-v4; skipping in-container ldd/smoke execution for ${IMAGE_NAME}."
+            exit 0
+          fi
+
+          if [[ -n "${LDD_CHECK_GLOBS}" ]]; then
+            podman run --rm --entrypoint /bin/sh "localhost/${IMAGE_NAME}:build" -eu -c '
+              for f in '"${LDD_CHECK_GLOBS}"'; do
+                out="$(ldd "$f" 2>&1)" || { printf "%s\n" "$out" >&2; exit 1; }
+                if printf "%s\n" "$out" | grep -q "not found"; then
+                  printf "Missing shared library for %s:\n%s\n" "$f" "$out" >&2
+                  exit 1
+                fi
+              done
+            '
+          fi
+
+          if [[ -n "${SMOKE_TEST_ARGS}" ]]; then
+            read -r -a TEST_ARGS <<< "${SMOKE_TEST_ARGS}"
+            podman run --rm "localhost/${IMAGE_NAME}:build" "${TEST_ARGS[@]}"
+          fi
 
       - name: Push OCI tags to GHCR
         id: push

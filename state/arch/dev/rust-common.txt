@@ -1,0 +1,7 @@
+image=arch/dev/rust-common
+built_utc=2026-12-11T17:07:10Z
+date_tag=2026-12-11
+upstream_repo=none
+upstream_sha=none
+upstream_short_sha=none
+digest=sha256:07ef48ea9e58624084cc1300b9d72fe2338153d8734fd6276e5fa5a239d069d3

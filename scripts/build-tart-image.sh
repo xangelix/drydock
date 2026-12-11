@@ -561,13 +561,16 @@ if [ -d "${DATA_MOUNT}/usr/local" ]; then
     sudo -n /usr/bin/ditto "${DATA_MOUNT}/usr/local" /usr/local
 fi
 
+HOST_USER="$(id -un)"
 HOST_OWNER="$(id -u):$(id -g)"
 sudo -n chown -R "${HOST_OWNER}" /opt/homebrew /Users/admin
 
 say "Running ${IMAGE_NAME}/provision.sh (MACOSX_DEPLOYMENT_TARGET=${GUEST_MACOS_VERSION})"
+# Keep USER/LOGNAME as the real macOS runner user so Ruby/Homebrew Dir.home(ENV["USER"])
+# resolves in OpenDirectory, while HOME/RUSTUP_HOME/CARGO_HOME target /Users/admin.
 HOME=/Users/admin \
-USER=admin \
-LOGNAME=admin \
+USER="${HOST_USER}" \
+LOGNAME="${HOST_USER}" \
 RUSTUP_HOME=/Users/admin/.rustup \
 CARGO_HOME=/Users/admin/.cargo \
 DEVELOPER_DIR="${GUEST_CLT}" \
@@ -601,8 +604,8 @@ if [ -r "${IMAGE_DIR}/smoke.sh" ]; then
     smoke_cmd="bash $(printf '%q' "${IMAGE_DIR}/smoke.sh") $(printf '%q' "${IMAGE_DIR}/fips-probe") </dev/null"
     env -i \
         HOME=/Users/admin \
-        USER=admin \
-        LOGNAME=admin \
+        USER="${HOST_USER}" \
+        LOGNAME="${HOST_USER}" \
         SHELL=/bin/zsh \
         TERM=xterm-256color \
         DEVELOPER_DIR="${GUEST_CLT}" \

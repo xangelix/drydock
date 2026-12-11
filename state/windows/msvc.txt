@@ -1,0 +1,5 @@
+image=windows/msvc
+built_utc=2026-12-11T19:36:59Z
+tag=2026-12-11-1fc1fbb
+date_tag=2026-12-11
+digest=sha256:9e8f04cfc32d063de19b60adf8ca6707d3eaef49879086b6b325eaeee9d30c70

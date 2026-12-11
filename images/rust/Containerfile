@@ -1,0 +1,26 @@
+ARG BASE_IMAGE=ghcr.io/xangelix/arch/dev:latest
+
+FROM ${BASE_IMAGE}
+
+ARG RUST_RELEASE=1.100.1
+ARG RUST_NIGHTLY=nightly-2026-10-10
+
+ENV PATH="/home/tux/.cargo/bin:${PATH}" \
+    AWS_LC_FIPS_SYS_CC=clang
+
+# Use --profile minimal (skips ~350 MB/toolchain of rust-docs HTML) while keeping
+# clippy, rustfmt, rust-src, llvm-tools (for cargo-llvm-cov), and wasm32.
+RUN --mount=type=bind,from=init,target=/tmp/init,readonly \
+    sh /tmp/init/rust.sh && \
+    rustup toolchain install stable "${RUST_RELEASE}" \
+        --profile minimal \
+        --component clippy,rustfmt,rust-src,llvm-tools \
+        --target wasm32-unknown-unknown && \
+    rustup toolchain install "${RUST_NIGHTLY}" \
+        --profile minimal \
+        --component clippy,rustfmt,rust-src \
+        --target wasm32-unknown-unknown && \
+    rustup default stable && \
+    rm -rf "${HOME}/.rustup/tmp" "${HOME}/.rustup/downloads" && \
+    sudo pacman -Scc --noconfirm && \
+    sudo rm -rf /var/cache/pacman/pkg/* /var/lib/pacman/sync/*

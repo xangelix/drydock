@@ -1,4 +1,4 @@
-ARG BASE_IMAGE=ghcr.io/xangelix/arch-vulkan:latest
+ARG BASE_IMAGE=ghcr.io/xangelix/arch/vulkan:latest
 
 FROM ghcr.io/archlinux/archlinux:base-devel AS builder
 
@@ -50,10 +50,15 @@ RUN cmake -B build -G Ninja \
     test -f /out/libggml-vulkan.so && \
     ls /out/libggml-cpu-*.so >/dev/null
 
-FROM ${BASE_IMAGE}
+# Export-only stage: CI builds this target once and injects it via
+# `--build-context artifacts=<dir>` into each runtime base variant.
+FROM scratch AS artifacts
+COPY --from=builder /out/ /out/
+
+FROM ${BASE_IMAGE} AS runtime
 
 WORKDIR /app
-COPY --from=builder /out/ /app/
+COPY --from=artifacts /out/ /app/
 
 ENV PATH="/app:${PATH}" \
     LD_LIBRARY_PATH=/app \
@@ -61,7 +66,7 @@ ENV PATH="/app:${PATH}" \
     LLAMA_ARG_PORT=8080
 
 # Verify shared library and symbol-version resolution (including dlopen'd backends)
-# against the arch-vulkan runtime base image.
+# against the chosen Vulkan runtime base image.
 RUN set -eu; \
     for f in /app/llama-server /app/libggml-vulkan.so /app/libggml-cpu-*.so; do \
         out="$(ldd "$f" 2>&1)" || { printf '%s\n' "$out" >&2; exit 1; }; \

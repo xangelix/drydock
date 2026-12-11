@@ -1,0 +1,17 @@
+ARG BASE_IMAGE=ghcr.io/xangelix/arch/base:latest
+
+FROM ${BASE_IMAGE}
+
+ARG USERNAME=tux
+
+RUN --mount=type=bind,from=init,target=/tmp/init,readonly \
+    pacman -Syu --noconfirm --needed base-devel git git-lfs nano && \
+    sh /tmp/init/user.sh "${USERNAME}" && \
+    sh /tmp/init/makepkg-init.sh && \
+    sh /tmp/init/repo-chaotic.sh && \
+    sh /tmp/init/package-paru.sh && \
+    pacman -Scc --noconfirm && \
+    rm -rf /var/cache/pacman/pkg/* /var/lib/pacman/sync/*
+
+USER ${USERNAME}
+WORKDIR /home/${USERNAME}

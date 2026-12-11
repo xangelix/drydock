@@ -1,0 +1,453 @@
+name: Build Arch & CachyOS Images
+
+on:
+  schedule:
+    # 08:17 UTC daily (avoids the :00 scheduler peak)
+    - cron: "17 8 * * *"
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: "Which branch of the image DAG to build"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - vulkan-stack
+          - dev-stack
+          - rocm
+  push:
+    branches:
+      - main
+    paths:
+      - "scripts/arch/**"
+      - "scripts/SHA256SUMS"
+      - "images/arch-base/**"
+      - "images/cachyos/**"
+      - "images/arch-dev/**"
+      - "images/vulkan/**"
+      - "images/llamacpp/**"
+      - "images/whispercpp/**"
+      - "images/transcribecpp/**"
+      - "images/transcribecpp-jobs/**"
+      - "images/rocm/**"
+      - "images/rust/**"
+      - "images/rust-common/**"
+      - "images/code-server/**"
+      - ".github/workflows/_build-image.yml"
+      - ".github/workflows/arch-images.yml"
+
+jobs:
+  # ---- Gate: verify portable scripts match checked-in SHA256SUMS ----
+  verify-scripts:
+    runs-on: ubuntu-latest
+    outputs:
+      owner: ${{ steps.info.outputs.owner }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify scripts/SHA256SUMS
+        run: |
+          set -euo pipefail
+          (cd scripts && sha256sum -c SHA256SUMS)
+          ACTUAL="$(cd scripts && find arch -type f | LC_ALL=C sort)"
+          LISTED="$(awk '{print $2}' scripts/SHA256SUMS | LC_ALL=C sort)"
+          if [[ "${ACTUAL}" != "${LISTED}" ]]; then
+            echo "scripts/SHA256SUMS does not match files under scripts/arch/" >&2
+            diff -u <(printf '%s\n' "${LISTED}") <(printf '%s\n' "${ACTUAL}")
+            exit 1
+          fi
+      - name: Resolve lowercase GHCR owner
+        id: info
+        run: echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "${GITHUB_OUTPUT}"
+
+  # ---- Compile-once artifact builders for Vulkan inference apps ----
+  build-llamacpp-artifacts:
+    needs: [verify-scripts]
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.scope == 'all' || inputs.scope == 'vulkan-stack' }}
+    runs-on: ubuntu-latest
+    outputs:
+      full_sha: ${{ steps.meta.outputs.full_sha }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Resolve upstream llama.cpp commit
+        id: meta
+        run: |
+          set -euo pipefail
+          FULL_SHA="$(git ls-remote https://github.com/ggml-org/llama.cpp.git refs/heads/master | awk '{print $1}')"
+          [[ -n "${FULL_SHA}" ]] || exit 1
+          echo "full_sha=${FULL_SHA}" >> "${GITHUB_OUTPUT}"
+      - name: Compile llama.cpp once (portable GGML backends)
+        run: |
+          set -euo pipefail
+          podman build \
+            --platform linux/amd64 \
+            --pull=always \
+            --no-cache \
+            --target artifacts \
+            --build-arg "UPSTREAM_REF=${{ steps.meta.outputs.full_sha }}" \
+            --output "type=local,dest=${RUNNER_TEMP}/llamacpp-raw" \
+            --file images/llamacpp/Containerfile \
+            images/llamacpp
+          mkdir -p "${RUNNER_TEMP}/llamacpp-bundle"
+          tar -cf "${RUNNER_TEMP}/llamacpp-bundle/artifacts.tar" -C "${RUNNER_TEMP}/llamacpp-raw" .
+      - name: Upload compiled llama.cpp binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: llamacpp-artifacts
+          path: ${{ runner.temp }}/llamacpp-bundle/artifacts.tar
+          retention-days: 1
+
+  build-whispercpp-artifacts:
+    needs: [verify-scripts]
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.scope == 'all' || inputs.scope == 'vulkan-stack' }}
+    runs-on: ubuntu-latest
+    outputs:
+      full_sha: ${{ steps.meta.outputs.full_sha }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Resolve upstream whisper.cpp commit
+        id: meta
+        run: |
+          set -euo pipefail
+          FULL_SHA="$(git ls-remote https://github.com/ggml-org/whisper.cpp.git refs/heads/master | awk '{print $1}')"
+          [[ -n "${FULL_SHA}" ]] || exit 1
+          echo "full_sha=${FULL_SHA}" >> "${GITHUB_OUTPUT}"
+      - name: Compile whisper.cpp once (portable GGML backends)
+        run: |
+          set -euo pipefail
+          podman build \
+            --platform linux/amd64 \
+            --pull=always \
+            --no-cache \
+            --target artifacts \
+            --build-arg "UPSTREAM_REF=${{ steps.meta.outputs.full_sha }}" \
+            --output "type=local,dest=${RUNNER_TEMP}/whispercpp-raw" \
+            --file images/whispercpp/Containerfile \
+            images/whispercpp
+          mkdir -p "${RUNNER_TEMP}/whispercpp-bundle"
+          tar -cf "${RUNNER_TEMP}/whispercpp-bundle/artifacts.tar" -C "${RUNNER_TEMP}/whispercpp-raw" .
+      - name: Upload compiled whisper.cpp binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: whispercpp-artifacts
+          path: ${{ runner.temp }}/whispercpp-bundle/artifacts.tar
+          retention-days: 1
+
+  build-transcribecpp-artifacts:
+    needs: [verify-scripts]
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.scope == 'all' || inputs.scope == 'vulkan-stack' }}
+    runs-on: ubuntu-latest
+    outputs:
+      full_sha: ${{ steps.meta.outputs.full_sha }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Resolve upstream transcribe.cpp commit
+        id: meta
+        run: |
+          set -euo pipefail
+          FULL_SHA="$(git ls-remote https://github.com/handy-computer/transcribe.cpp.git refs/heads/main | awk '{print $1}')"
+          [[ -n "${FULL_SHA}" ]] || exit 1
+          echo "full_sha=${FULL_SHA}" >> "${GITHUB_OUTPUT}"
+      - name: Compile transcribe.cpp once (portable GGML backends)
+        run: |
+          set -euo pipefail
+          podman build \
+            --platform linux/amd64 \
+            --pull=always \
+            --no-cache \
+            --target artifacts \
+            --build-arg "UPSTREAM_REF=${{ steps.meta.outputs.full_sha }}" \
+            --output "type=local,dest=${RUNNER_TEMP}/transcribecpp-raw" \
+            --file images/transcribecpp/Containerfile \
+            images/transcribecpp
+          mkdir -p "${RUNNER_TEMP}/transcribecpp-bundle"
+          tar -cf "${RUNNER_TEMP}/transcribecpp-bundle/artifacts.tar" -C "${RUNNER_TEMP}/transcribecpp-raw" .
+      - name: Upload compiled transcribe.cpp artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: transcribecpp-artifacts
+          path: ${{ runner.temp }}/transcribecpp-bundle/artifacts.tar
+          retention-days: 1
+
+  build-transcribecpp-jobs-artifacts:
+    needs: [verify-scripts, build-transcribecpp-artifacts]
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.scope == 'all' || inputs.scope == 'vulkan-stack' }}
+    runs-on: ubuntu-latest
+    outputs:
+      full_sha: ${{ steps.meta.outputs.full_sha }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download transcribe.cpp artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: transcribecpp-artifacts
+          path: ${{ runner.temp }}/transcribecpp-download
+      - name: Resolve upstream capstan commit
+        id: meta
+        run: |
+          set -euo pipefail
+          FULL_SHA="$(git ls-remote https://github.com/xangelix/capstan.git refs/heads/main | awk '{print $1}')"
+          [[ -n "${FULL_SHA}" ]] || exit 1
+          echo "full_sha=${FULL_SHA}" >> "${GITHUB_OUTPUT}"
+      - name: Compile capstan + asr/diarize runners once
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/transcribecpp-ctx" "${RUNNER_TEMP}/jobs-bundle"
+          tar -xf "${RUNNER_TEMP}/transcribecpp-download/artifacts.tar" -C "${RUNNER_TEMP}/transcribecpp-ctx"
+          podman build \
+            --platform linux/amd64 \
+            --pull=always \
+            --no-cache \
+            --target artifacts \
+            --build-context "transcribecpp=${RUNNER_TEMP}/transcribecpp-ctx" \
+            --build-arg "UPSTREAM_REF=${{ steps.meta.outputs.full_sha }}" \
+            --output "type=local,dest=${RUNNER_TEMP}/jobs-raw" \
+            --file images/transcribecpp-jobs/Containerfile \
+            images/transcribecpp-jobs
+          tar -cf "${RUNNER_TEMP}/jobs-bundle/artifacts.tar" -C "${RUNNER_TEMP}/jobs-raw" .
+      - name: Upload compiled transcribecpp-jobs binaries
+        uses: actions/upload-artifact@v7
+        with:
+          name: transcribecpp-jobs-artifacts
+          path: ${{ runner.temp }}/jobs-bundle/artifacts.tar
+          retention-days: 1
+
+  # ---- Tier 1: Minimal Arch base ----
+  arch-base:
+    needs: [verify-scripts]
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/_build-image.yml
+    with:
+      image_name: arch/base
+      recipe: arch-base
+      build_contexts: "init=scripts/arch"
+      smoke_test_args: "pacman --version"
+      retention_count: 14
+
+  # ---- Tier 2: Minimal CachyOS bases (v3, v4, znver4) ----
+  cachyos-base:
+    needs: [verify-scripts, arch-base]
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [v3, v4, znver4]
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/_build-image.yml
+    with:
+      image_name: cachyos/${{ matrix.arch }}/base
+      recipe: cachyos
+      build_contexts: "init=scripts/arch"
+      build_args: |
+        BASE_IMAGE=ghcr.io/${{ needs.verify-scripts.outputs.owner }}/arch/base@${{ needs.arch-base.outputs.digest }}
+        CACHYOS_ARCH=${{ matrix.arch }}
+      smoke_test_args: "pacman --version"
+      retention_count: 14
+
+  # ---- Tier 3a: Minimal Vulkan runtime bases (all 4 CPU tiers) ----
+  vulkan:
+    needs: [verify-scripts, arch-base, cachyos-base]
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.scope == 'all' || inputs.scope == 'vulkan-stack' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        prefix: [arch, cachyos/v3, cachyos/v4, cachyos/znver4]
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/_build-image.yml
+    with:
+      image_name: ${{ matrix.prefix }}/vulkan
+      recipe: vulkan
+      build_args: "BASE_IMAGE=ghcr.io/${{ needs.verify-scripts.outputs.owner }}/${{ matrix.prefix }}/base:latest"
+      smoke_test_args: "ls -l /usr/lib/libvulkan.so.1 /usr/bin/vulkaninfo /usr/share/vulkan/icd.d/radeon_icd.json /usr/share/vulkan/icd.d/intel_icd.json"
+      retention_count: 14
+
+  # ---- Tier 4a: Vulkan inference servers (prebuilt binaries stamped onto all 4 bases) ----
+  llamacpp:
+    needs: [verify-scripts, vulkan, build-llamacpp-artifacts]
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.scope == 'all' || inputs.scope == 'vulkan-stack' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        prefix: [arch, cachyos/v3, cachyos/v4, cachyos/znver4]
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/_build-image.yml
+    with:
+      image_name: ${{ matrix.prefix }}/vulkan/llamacpp
+      recipe: llamacpp
+      target: runtime
+      prebuilt_artifact: llamacpp-artifacts
+      prebuilt_upstream_sha: ${{ needs.build-llamacpp-artifacts.outputs.full_sha }}
+      upstream_repo: ggml-org/llama.cpp
+      upstream_branch: master
+      build_args: "BASE_IMAGE=ghcr.io/${{ needs.verify-scripts.outputs.owner }}/${{ matrix.prefix }}/vulkan:latest"
+      smoke_test_args: "--version"
+      retention_count: 14
+
+  whispercpp:
+    needs: [verify-scripts, vulkan, build-whispercpp-artifacts]
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.scope == 'all' || inputs.scope == 'vulkan-stack' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        prefix: [arch, cachyos/v3, cachyos/v4, cachyos/znver4]
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/_build-image.yml
+    with:
+      image_name: ${{ matrix.prefix }}/vulkan/whispercpp
+      recipe: whispercpp
+      target: runtime
+      prebuilt_artifact: whispercpp-artifacts
+      prebuilt_upstream_sha: ${{ needs.build-whispercpp-artifacts.outputs.full_sha }}
+      upstream_repo: ggml-org/whisper.cpp
+      upstream_branch: master
+      build_args: "BASE_IMAGE=ghcr.io/${{ needs.verify-scripts.outputs.owner }}/${{ matrix.prefix }}/vulkan:latest"
+      smoke_test_args: "--help"
+      retention_count: 14
+
+  transcribecpp:
+    needs: [verify-scripts, vulkan, build-transcribecpp-artifacts]
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.scope == 'all' || inputs.scope == 'vulkan-stack' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        prefix: [arch, cachyos/v3, cachyos/v4, cachyos/znver4]
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/_build-image.yml
+    with:
+      image_name: ${{ matrix.prefix }}/vulkan/transcribecpp
+      recipe: transcribecpp
+      target: runtime
+      prebuilt_artifact: transcribecpp-artifacts
+      prebuilt_upstream_sha: ${{ needs.build-transcribecpp-artifacts.outputs.full_sha }}
+      upstream_repo: handy-computer/transcribe.cpp
+      upstream_branch: main
+      build_args: "BASE_IMAGE=ghcr.io/${{ needs.verify-scripts.outputs.owner }}/${{ matrix.prefix }}/vulkan:latest"
+      smoke_test_args: "--help"
+      retention_count: 14
+
+  transcribecpp-jobs:
+    needs: [verify-scripts, transcribecpp, build-transcribecpp-jobs-artifacts]
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.scope == 'all' || inputs.scope == 'vulkan-stack' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        prefix: [arch, cachyos/v3, cachyos/v4, cachyos/znver4]
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/_build-image.yml
+    with:
+      image_name: ${{ matrix.prefix }}/vulkan/transcribecpp/jobs
+      recipe: transcribecpp-jobs
+      target: runtime
+      prebuilt_artifact: transcribecpp-jobs-artifacts
+      prebuilt_upstream_sha: ${{ needs.build-transcribecpp-jobs-artifacts.outputs.full_sha }}
+      upstream_repo: xangelix/capstan
+      upstream_branch: main
+      build_args: "BASE_IMAGE=ghcr.io/${{ needs.verify-scripts.outputs.owner }}/${{ matrix.prefix }}/vulkan/transcribecpp:latest"
+      smoke_test_args: "--version"
+      retention_count: 14
+
+  # ---- Tier 3b: Interactive dev bases (user tux + base-devel + Chaotic-AUR + paru) ----
+  dev:
+    needs: [verify-scripts, arch-base, cachyos-base]
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.scope == 'all' || inputs.scope == 'dev-stack' || inputs.scope == 'rocm' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        prefix: [arch, cachyos/v3, cachyos/v4, cachyos/znver4]
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/_build-image.yml
+    with:
+      image_name: ${{ matrix.prefix }}/dev
+      recipe: arch-dev
+      build_contexts: "init=scripts/arch"
+      build_args: "BASE_IMAGE=ghcr.io/${{ needs.verify-scripts.outputs.owner }}/${{ matrix.prefix }}/base:latest"
+      smoke_test_args: "paru --version"
+      retention_count: 14
+
+  # ---- Tier 4b: ROCm dev image ----
+  rocm:
+    needs: [verify-scripts, dev]
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.scope == 'all' || inputs.scope == 'rocm' }}
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/_build-image.yml
+    with:
+      image_name: arch/rocm
+      recipe: rocm
+      build_args: "BASE_IMAGE=ghcr.io/${{ needs.verify-scripts.outputs.owner }}/arch/dev:latest"
+      smoke_test_args: "ls -l /opt/rocm/bin/rocminfo /usr/bin/uv"
+      retention_count: 14
+
+  # ---- Tier 4c: Rust toolchain layer (all 4 CPU tiers) ----
+  rust:
+    needs: [verify-scripts, dev]
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.scope == 'all' || inputs.scope == 'dev-stack' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        prefix: [arch, cachyos/v3, cachyos/v4, cachyos/znver4]
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/_build-image.yml
+    with:
+      image_name: ${{ matrix.prefix }}/dev/rust
+      recipe: rust
+      build_contexts: "init=scripts/arch"
+      build_args: "BASE_IMAGE=ghcr.io/${{ needs.verify-scripts.outputs.owner }}/${{ matrix.prefix }}/dev:latest"
+      smoke_test_args: "rustc --version"
+      retention_count: 14
+
+  # ---- Tier 5: Rust common CI/dev tools layer (all 4 CPU tiers) ----
+  rust-common:
+    needs: [verify-scripts, rust]
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.scope == 'all' || inputs.scope == 'dev-stack' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        prefix: [arch, cachyos/v3, cachyos/v4, cachyos/znver4]
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/_build-image.yml
+    with:
+      image_name: ${{ matrix.prefix }}/dev/rust-common
+      recipe: rust-common
+      build_args: "BASE_IMAGE=ghcr.io/${{ needs.verify-scripts.outputs.owner }}/${{ matrix.prefix }}/dev/rust:latest"
+      smoke_test_args: "cargo nextest --version"
+      retention_count: 14
+
+  # ---- Tier 6: code-server IDE layer (all 4 CPU tiers) ----
+  code-server:
+    needs: [verify-scripts, rust-common]
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.scope == 'all' || inputs.scope == 'dev-stack' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        prefix: [arch, cachyos/v3, cachyos/v4, cachyos/znver4]
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/_build-image.yml
+    with:
+      image_name: ${{ matrix.prefix }}/dev/rust-common/code-server
+      recipe: code-server
+      build_args: "BASE_IMAGE=ghcr.io/${{ needs.verify-scripts.outputs.owner }}/${{ matrix.prefix }}/dev/rust-common:latest"
+      smoke_test_args: "code-server --version"
+      retention_count: 14

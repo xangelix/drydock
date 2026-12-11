@@ -1,0 +1,11 @@
+ARG BASE_IMAGE=ghcr.io/xangelix/arch/base:latest
+
+FROM ${BASE_IMAGE}
+
+ARG CACHYOS_ARCH=znver4
+
+RUN --mount=type=bind,from=init,target=/tmp/init,readonly \
+    sh /tmp/init/repo-cachyos.sh "${CACHYOS_ARCH}" && \
+    pacman -Syu --noconfirm && \
+    pacman -Scc --noconfirm && \
+    rm -rf /var/cache/pacman/pkg/* /var/lib/pacman/sync/*

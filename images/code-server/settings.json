@@ -1,0 +1,15 @@
+{
+    "editor.fontFamily": "CaskaydiaCove Nerd Font",
+    "workbench.colorTheme": "Bearded Theme Anthracite",
+    "workbench.iconTheme": "vscode-icons",
+    "extensions.ignoreRecommendations": true,
+    "vsicons.dontShowNewVersionMessage": true,
+    "rust-analyzer.check.command": "clippy",
+    "rust-analyzer.check.extraArgs": [
+      "--message-format=json-diagnostic-rendered-ansi",
+      "--color=always"
+    ],
+    "claudeCode.hideOnboarding": true,
+    "claudeCode.allowDangerouslySkipPermissions": true,
+    "claudeCode.initialPermissionMode": "bypassPermissions"
+}

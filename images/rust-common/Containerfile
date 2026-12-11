@@ -1,0 +1,52 @@
+ARG BASE_IMAGE=ghcr.io/xangelix/arch/dev/rust:latest
+
+FROM ${BASE_IMAGE}
+
+RUN sudo pacman -Syu --noconfirm --needed \
+        # Build tools & compilers
+        cmake \
+        clang \
+        nasm \
+        go \
+        npm \
+        python \
+        binaryen \
+        # System libraries (GUI / audio crates)
+        alsa-lib \
+        at-spi2-core \
+        gtk3 \
+        # Cross-platform testing & software Vulkan
+        wine-staging \
+        vulkan-swrast \
+        mesa \
+        # Rust ecosystem & linters
+        sccache \
+        typos \
+        tokei \
+        taplo-cli \
+        # Infrastructure & networking
+        openssh \
+        cloudflared \
+        openbao \
+        # Utilities & task runners
+        just \
+        sd \
+        python-fonttools && \
+    sudo pacman -Scc --noconfirm && \
+    sudo rm -rf /var/cache/pacman/pkg/* /var/lib/pacman/sync/*
+
+# Pinned Cargo CLI tools (built stripped from source at exact versions)
+RUN set -eux; \
+    export CARGO_PROFILE_RELEASE_STRIP=symbols; \
+    cargo install --locked cargo-audit --version =0.23.0; \
+    cargo install --locked cargo-cyclonedx --version =0.5.10; \
+    cargo install --locked cargo-fuzz --version =0.13.2; \
+    cargo install --locked cargo-hack --version =0.6.47; \
+    cargo install --locked cargo-llvm-cov --version =0.9.3; \
+    cargo install --locked cargo-mutants --version =27.1.0; \
+    cargo install --locked cargo-nextest --version =0.9.152; \
+    SHEAR_VERSION=1.14.1 cargo install --locked cargo-shear --version =1.14.1; \
+    cargo install --locked cargo-xwin --version =0.24.2; \
+    cargo install --locked cargo-deny --version =0.22.3; \
+    cargo install --locked cargo-about --version =0.9.3 --features cli; \
+    rm -rf "${HOME}/.cargo/registry" "${HOME}/.cargo/git" "${HOME}/.cache" /tmp/cargo-install*

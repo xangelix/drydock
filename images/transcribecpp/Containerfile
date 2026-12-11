@@ -1,4 +1,4 @@
-ARG BASE_IMAGE=ghcr.io/xangelix/arch-vulkan:latest
+ARG BASE_IMAGE=ghcr.io/xangelix/arch/vulkan:latest
 
 FROM ghcr.io/archlinux/archlinux:base-devel AS builder
 
@@ -48,9 +48,14 @@ RUN cmake -B build -G Ninja \
     test -f /opt/transcribe/lib/transcribe-link.json && \
     ls /opt/transcribe/lib/libggml-vulkan.so /opt/transcribe/lib/libggml-cpu-*.so >/dev/null
 
-FROM ${BASE_IMAGE}
-
+# Export-only stage: CI builds this target once and injects it via
+# `--build-context artifacts=<dir>` into each runtime base variant.
+FROM scratch AS artifacts
 COPY --from=builder /opt/transcribe /opt/transcribe
+
+FROM ${BASE_IMAGE} AS runtime
+
+COPY --from=artifacts /opt/transcribe /opt/transcribe
 
 ENV PATH="/opt/transcribe/bin:${PATH}" \
     LD_LIBRARY_PATH=/opt/transcribe/lib

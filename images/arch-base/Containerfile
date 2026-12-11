@@ -1,0 +1,10 @@
+FROM ghcr.io/archlinux/archlinux:base
+
+RUN --mount=type=bind,from=init,target=/tmp/init,readonly \
+    sh /tmp/init/masks.sh && \
+    sh /tmp/init/locale.sh && \
+    sh /tmp/init/pacman-init.sh && \
+    pacman -Syu --noconfirm && \
+    pacman -Scc --noconfirm && \
+    rm -rf /var/cache/pacman/pkg/* /var/lib/pacman/sync/* \
+           /usr/share/man/* /usr/share/info/* /usr/share/doc/*

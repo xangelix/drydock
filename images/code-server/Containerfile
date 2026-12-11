@@ -1,0 +1,51 @@
+ARG BASE_IMAGE=ghcr.io/xangelix/cachyos/znver4/dev/rust-common:latest
+
+FROM ${BASE_IMAGE}
+
+RUN paru -Syu --noconfirm --skipreview \
+        code-server \
+        cargo-edit \
+        ripgrep \
+        fd \
+        ttf-firacode-nerd \
+        otf-firamono-nerd \
+        ttf-cascadia-code-nerd \
+        ttf-cascadia-mono-nerd && \
+    sudo pacman -Scc --noconfirm && \
+    sudo rm -rf /var/cache/pacman/pkg/* /var/lib/pacman/sync/* "${HOME}/.cache/paru"
+
+RUN code-server --install-extension beardedbear.beardedtheme && \
+    code-server --install-extension vscode-icons-team.vscode-icons && \
+    code-server --install-extension editorconfig.editorconfig && \
+    code-server --install-extension tamasfe.even-better-toml && \
+    code-server --install-extension rust-lang.rust-analyzer && \
+    code-server --install-extension astro-build.astro-vscode && \
+    code-server --install-extension unifiedjs.vscode-mdx && \
+    code-server --install-extension esbenp.prettier-vscode && \
+    code-server --install-extension Anthropic.claude-code && \
+    code-server --install-extension myriad-dreamin.tinymist && \
+    rm -rf "${HOME}/.cache/code-server" \
+           "${HOME}/.local/share/code-server/CachedExtensionVSIXs" \
+           "${HOME}/.local/share/code-server/logs"
+
+# Baseline code-server settings (seeded into fresh homes; dotfiles override when present)
+COPY --chown=1000:1000 settings.json /home/tux/.local/share/code-server/User/settings.json
+
+USER root
+
+# Re-pin forwarded SSH agent sockets to a stable path on shell startup so
+# code-server and interactive shells share the forwarded agent seamlessly.
+RUN for rc in /home/tux/.bashrc /etc/skel/.bashrc; do \
+        mkdir -p "$(dirname "$rc")" && printf '%s\n' \
+        '# --- forwarded SSH agent bridge ---' \
+        'if [ -n "$SSH_AUTH_SOCK" ] && [ "$SSH_AUTH_SOCK" != "$HOME/.ssh/ssh_auth_sock" ] && [ ! -S "$HOME/.ssh/ssh_auth_sock" ]; then' \
+        '  mkdir -p "$HOME/.ssh"' \
+        '  ln -sfn "$SSH_AUTH_SOCK" "$HOME/.ssh/ssh_auth_sock"' \
+        'fi' \
+        'if [ -S "$HOME/.ssh/ssh_auth_sock" ]; then' \
+        '  export SSH_AUTH_SOCK="$HOME/.ssh/ssh_auth_sock"' \
+        'fi' \
+        'unset GIT_SSH_COMMAND' >> "$rc"; \
+    done && chown 1000:1000 /home/tux/.bashrc
+
+USER tux

@@ -1,4 +1,6 @@
-FROM ghcr.io/archlinux/archlinux:base
+ARG BASE_IMAGE=ghcr.io/xangelix/arch/base:latest
+
+FROM ${BASE_IMAGE}
 
 # Runtime Vulkan ICD loader, open-source AMD (RADV) and Intel (ANV/Hasvk) drivers,
 # vulkan-tools (vulkaninfo) for GPU passthrough diagnostics, and curl for healthchecks/downloads.

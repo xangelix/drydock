@@ -1,0 +1,78 @@
+ARG BASE_IMAGE=ghcr.io/xangelix/arch/vulkan:latest
+
+FROM ghcr.io/archlinux/archlinux:base-devel AS builder
+
+ARG UPSTREAM_REPO=https://github.com/ggml-org/whisper.cpp.git
+ARG UPSTREAM_REF=master
+
+RUN pacman -Syu --noconfirm --needed \
+        cmake \
+        ninja \
+        git \
+        curl \
+        openssl \
+        shaderc \
+        vulkan-headers \
+        spirv-headers \
+        vulkan-icd-loader && \
+    pacman -Scc --noconfirm
+
+WORKDIR /src
+
+RUN git init && \
+    git remote add origin "${UPSTREAM_REPO}" && \
+    git fetch --filter=blob:none origin "${UPSTREAM_REF}" && \
+    git checkout --detach FETCH_HEAD
+
+RUN cmake -B build -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DBUILD_SHARED_LIBS=ON \
+        -DGGML_NATIVE=OFF \
+        -DGGML_BACKEND_DL=ON \
+        -DGGML_CPU_ALL_VARIANTS=ON \
+        -DGGML_BACKEND_DIR=/app \
+        -DGGML_VULKAN=ON \
+        -DWHISPER_CURL=ON \
+        -DWHISPER_BUILD_TESTS=OFF \
+        -DWHISPER_BUILD_EXAMPLES=ON \
+        -DWHISPER_BUILD_SERVER=ON && \
+    cmake --build build -j "$(nproc)" && \
+    mkdir -p /out && \
+    find build/bin -maxdepth 1 -type f -executable -name 'whisper-*' \
+        -exec cp -a {} /out/ \; && \
+    find build -path '*/CMakeFiles/*' -prune -o \
+        \( -type f -o -type l \) -name '*.so*' \
+        -exec cp -a {} /out/ \; && \
+    test -x /out/whisper-server && \
+    test -x /out/whisper-cli && \
+    test -f /out/libggml-vulkan.so && \
+    ls /out/libggml-cpu-*.so >/dev/null
+
+# Export-only stage: CI builds this target once and injects it via
+# `--build-context artifacts=<dir>` into each runtime base variant.
+FROM scratch AS artifacts
+COPY --from=builder /out/ /out/
+
+FROM ${BASE_IMAGE} AS runtime
+
+WORKDIR /app
+COPY --from=artifacts /out/ /app/
+
+ENV PATH="/app:${PATH}" \
+    LD_LIBRARY_PATH=/app
+
+# Verify shared library and symbol-version resolution (including dlopen'd backends)
+# against the chosen Vulkan runtime base image.
+RUN set -eu; \
+    for f in /app/whisper-server /app/whisper-cli /app/libggml-vulkan.so /app/libggml-cpu-*.so; do \
+        out="$(ldd "$f" 2>&1)" || { printf '%s\n' "$out" >&2; exit 1; }; \
+        if printf '%s\n' "$out" | grep -q 'not found'; then \
+            printf 'Missing shared library for %s:\n%s\n' "$f" "$out" >&2; \
+            exit 1; \
+        fi; \
+    done
+
+EXPOSE 8080
+
+ENTRYPOINT ["/app/whisper-server"]
+CMD ["--host", "0.0.0.0", "--port", "8080"]

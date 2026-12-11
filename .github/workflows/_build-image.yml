@@ -4,8 +4,38 @@ on:
   workflow_call:
     inputs:
       image_name:
-        description: "Folder under images/ and GHCR package name"
+        description: "GHCR package path under owner (e.g. cachyos/znver4/vulkan/llamacpp)"
         required: true
+        type: string
+      recipe:
+        description: "Folder under images/ containing Containerfile (defaults to image_name)"
+        required: false
+        default: ""
+        type: string
+      build_args:
+        description: "Optional newline-separated KEY=VALUE build arguments"
+        required: false
+        default: ""
+        type: string
+      build_contexts:
+        description: "Optional newline-separated NAME=PATH named build contexts"
+        required: false
+        default: ""
+        type: string
+      target:
+        description: "Optional Containerfile build target stage"
+        required: false
+        default: ""
+        type: string
+      prebuilt_artifact:
+        description: "Optional GitHub Actions artifact name mounted as --build-context artifacts=<dir>"
+        required: false
+        default: ""
+        type: string
+      prebuilt_upstream_sha:
+        description: "Optional pre-resolved upstream commit SHA (skips git ls-remote when set)"
+        required: false
+        default: ""
         type: string
       upstream_repo:
         description: "Optional upstream GitHub repo (owner/repo) for commit tagging"
@@ -32,6 +62,13 @@ on:
         required: false
         default: 14
         type: number
+    outputs:
+      digest:
+        description: "Published OCI manifest digest"
+        value: ${{ jobs.build-and-push.outputs.digest }}
+      image_ref:
+        description: "Published GHCR image repository reference"
+        value: ${{ jobs.build-and-push.outputs.image_ref }}
 
 jobs:
   build-and-push:
@@ -42,38 +79,62 @@ jobs:
     permissions:
       contents: write
       packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+      image_ref: ${{ steps.meta.outputs.image_ref }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Resolve upstream metadata
+      - name: Download prebuilt artifacts
+        if: ${{ inputs.prebuilt_artifact != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.prebuilt_artifact }}
+          path: ${{ runner.temp }}/prebuilt-download
+
+      - name: Unpack prebuilt artifacts (preserving symlinks & permissions)
+        if: ${{ inputs.prebuilt_artifact != '' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/prebuilt-artifacts"
+          tar -xf "${RUNNER_TEMP}/prebuilt-download/artifacts.tar" -C "${RUNNER_TEMP}/prebuilt-artifacts"
+
+      - name: Resolve metadata
         id: meta
         env:
           IMAGE_NAME: ${{ inputs.image_name }}
+          RECIPE: ${{ inputs.recipe }}
           UPSTREAM_REPO: ${{ inputs.upstream_repo }}
           UPSTREAM_BRANCH: ${{ inputs.upstream_branch }}
+          PREBUILT_UPSTREAM_SHA: ${{ inputs.prebuilt_upstream_sha }}
         run: |
           set -euo pipefail
           OWNER="${GITHUB_REPOSITORY_OWNER,,}"
           IMAGE_REF="ghcr.io/${OWNER}/${IMAGE_NAME}"
+          RECIPE_DIR="${RECIPE:-${IMAGE_NAME}}"
           DATE_TAG="$(date -u +%Y-%m-%d)"
           CREATED_ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-          FULL_SHA=""
+          FULL_SHA="${PREBUILT_UPSTREAM_SHA}"
           SHORT_SHA=""
 
-          if [[ -n "${UPSTREAM_REPO}" ]]; then
+          if [[ -n "${UPSTREAM_REPO}" && -z "${FULL_SHA}" ]]; then
             FULL_SHA="$(git ls-remote "https://github.com/${UPSTREAM_REPO}.git" "refs/heads/${UPSTREAM_BRANCH}" | awk '{print $1}')"
             if [[ -z "${FULL_SHA}" ]]; then
               echo "Failed to resolve ${UPSTREAM_REPO}@${UPSTREAM_BRANCH}" >&2
               exit 1
             fi
+          fi
+          if [[ -n "${FULL_SHA}" ]]; then
             SHORT_SHA="${FULL_SHA:0:7}"
           fi
 
           {
+            echo "owner=${OWNER}"
             echo "image_ref=${IMAGE_REF}"
+            echo "recipe_dir=${RECIPE_DIR}"
             echo "date_tag=${DATE_TAG}"
             echo "created_iso=${CREATED_ISO}"
             echo "full_sha=${FULL_SHA}"
@@ -91,8 +152,14 @@ jobs:
       - name: Build OCI image with Podman
         env:
           IMAGE_NAME: ${{ inputs.image_name }}
+          RECIPE_DIR: ${{ steps.meta.outputs.recipe_dir }}
           UPSTREAM_REPO: ${{ inputs.upstream_repo }}
           PLATFORM: ${{ inputs.platform }}
+          TARGET: ${{ inputs.target }}
+          BUILD_ARGS: ${{ inputs.build_args }}
+          BUILD_CONTEXTS: ${{ inputs.build_contexts }}
+          PREBUILT_ARTIFACT: ${{ inputs.prebuilt_artifact }}
+          PREBUILT_DIR: ${{ runner.temp }}/prebuilt-artifacts
           CREATED_ISO: ${{ steps.meta.outputs.created_iso }}
           FULL_SHA: ${{ steps.meta.outputs.full_sha }}
         run: |
@@ -103,12 +170,16 @@ jobs:
             --platform "${PLATFORM}"
             --pull=always
             --no-cache
-            --file "images/${IMAGE_NAME}/Containerfile"
+            --file "images/${RECIPE_DIR}/Containerfile"
             --label "org.opencontainers.image.title=${IMAGE_NAME}"
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}"
             --label "org.opencontainers.image.created=${CREATED_ISO}"
             --label "org.opencontainers.image.revision=${FULL_SHA:-${GITHUB_SHA}}"
           )
+
+          if [[ -n "${TARGET}" ]]; then
+            BUILD_CMD+=(--target "${TARGET}")
+          fi
 
           if [[ -n "${UPSTREAM_REPO}" ]]; then
             BUILD_CMD+=(
@@ -117,7 +188,25 @@ jobs:
             )
           fi
 
-          BUILD_CMD+=(-t "localhost/${IMAGE_NAME}:build" "images/${IMAGE_NAME}")
+          if [[ -n "${BUILD_ARGS}" ]]; then
+            while IFS= read -r arg; do
+              [[ -z "${arg}" ]] && continue
+              BUILD_CMD+=(--build-arg "${arg}")
+            done <<< "${BUILD_ARGS}"
+          fi
+
+          if [[ -n "${BUILD_CONTEXTS}" ]]; then
+            while IFS= read -r ctx; do
+              [[ -z "${ctx}" ]] && continue
+              BUILD_CMD+=(--build-context "${ctx}")
+            done <<< "${BUILD_CONTEXTS}"
+          fi
+
+          if [[ -n "${PREBUILT_ARTIFACT}" ]]; then
+            BUILD_CMD+=(--build-context "artifacts=${PREBUILT_DIR}")
+          fi
+
+          BUILD_CMD+=(-t "localhost/${IMAGE_NAME}:build" "images/${RECIPE_DIR}")
           "${BUILD_CMD[@]}"
 
       - name: Smoke-test built image
@@ -191,13 +280,14 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+          STATE_FILE="state/${IMAGE_NAME}.txt"
           PUSHED=0
-          for attempt in 1 2 3 4 5; do
+          for attempt in 1 2 3 4 5 6; do
             git fetch origin "${GITHUB_REF_NAME}"
             git reset --hard FETCH_HEAD
 
-            mkdir -p state
-            cat <<EOF > "state/${IMAGE_NAME}.txt"
+            mkdir -p "$(dirname "${STATE_FILE}")"
+            cat <<EOF > "${STATE_FILE}"
           image=${IMAGE_NAME}
           built_utc=${BUILT_UTC}
           date_tag=${DATE_TAG}
@@ -207,7 +297,7 @@ jobs:
           digest=${IMAGE_DIGEST}
           EOF
 
-            git add "state/${IMAGE_NAME}.txt"
+            git add "${STATE_FILE}"
             if git diff --cached --quiet; then
               echo "No state changes to commit."
               PUSHED=1
@@ -220,9 +310,9 @@ jobs:
               break
             fi
             echo "Push attempt ${attempt} failed; retrying..."
-            sleep 3
+            sleep "$((2 + RANDOM % 5))"
           done
           if [[ "${PUSHED}" -ne 1 ]]; then
-            echo "Failed to push build state after 5 attempts." >&2
+            echo "Failed to push build state after 6 attempts." >&2
             exit 1
           fi

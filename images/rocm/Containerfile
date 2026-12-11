@@ -1,0 +1,35 @@
+ARG BASE_IMAGE=ghcr.io/xangelix/arch/dev:latest
+
+FROM ${BASE_IMAGE}
+
+ENV ROCM_HOME=/opt/rocm
+ENV PATH="${PATH}:${ROCM_HOME}/bin"
+
+RUN paru -Syu --noconfirm --skipreview \
+        openblas \
+        cblas \
+        clblast \
+        hip-runtime-amd \
+        hsakmt-roct \
+        hipblas \
+        hsa-rocr \
+        rocblas \
+        rocm-llvm \
+        rocm-device-libs \
+        rocminfo \
+        rocprim \
+        rocsolver \
+        comgr \
+        rocsparse \
+        rocm-opencl-runtime \
+        rocthrust \
+        hipsparse \
+        rocrand \
+        hipcub \
+        hipblaslt \
+        nvtop \
+        btop \
+        python-pytorch-opt-rocm \
+        uv && \
+    sudo pacman -Scc --noconfirm && \
+    sudo rm -rf /var/cache/pacman/pkg/* /var/lib/pacman/sync/* "${HOME}/.cache/paru"

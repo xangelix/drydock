@@ -1,4 +1,4 @@
-ARG BASE_IMAGE=ghcr.io/xangelix/arch-vulkan-transcribecpp:latest
+ARG BASE_IMAGE=ghcr.io/xangelix/arch/vulkan/transcribecpp:latest
 
 FROM ${BASE_IMAGE} AS transcribecpp
 
@@ -37,14 +37,19 @@ RUN git init transcribe.cpp && \
     TRANSCRIBE_DIR=/opt/transcribe cargo build --release && \
     install -m 0755 target/release/asr target/release/diarize /out/
 
-FROM ${BASE_IMAGE}
+# Export-only stage: CI builds this target once and injects it via
+# `--build-context artifacts=<dir>` into each runtime base variant.
+FROM scratch AS artifacts
+COPY --from=builder /out/ /out/
+
+FROM ${BASE_IMAGE} AS runtime
 
 # ffmpeg decodes any input to the 16 kHz mono the models take.
 RUN pacman -Syu --noconfirm --needed ffmpeg && \
     pacman -Scc --noconfirm && \
     rm -rf /var/cache/pacman/pkg/* /var/lib/pacman/sync/*
 
-COPY --from=builder /out/ /usr/local/bin/
+COPY --from=artifacts /out/ /usr/local/bin/
 
 # Same uid as capstan's own image. Fresh named volumes mounted on these
 # directories inherit the ownership.

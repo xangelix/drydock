@@ -1,0 +1,7 @@
+image=cachyos/znver4/vulkan
+built_utc=2026-12-11T16:06:40Z
+date_tag=2026-12-11
+upstream_repo=none
+upstream_sha=none
+upstream_short_sha=none
+digest=sha256:063a6405639993166492699e5c2cad90191065b548f2bcd1fc1e01d1f9e9d365

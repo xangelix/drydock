@@ -1,0 +1,7 @@
+image=arch/dev
+built_utc=2026-12-11T16:07:08Z
+date_tag=2026-12-11
+upstream_repo=none
+upstream_sha=none
+upstream_short_sha=none
+digest=sha256:d0d43864d7acdf87147872f1c7447ab0e19617b8a576f59f70131b740bfc4762

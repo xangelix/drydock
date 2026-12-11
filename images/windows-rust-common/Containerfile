@@ -66,7 +66,8 @@ RUN Invoke-WebRequest ('https://github.com/Kitware/CMake/releases/download/v' + 
     Expand-Archive -Path 'nasm.zip' -DestinationPath 'C:\Tools' -Force; `
     Remove-Item 'nasm.zip' -Force; `
     Move-Item ('C:\Tools\nasm-' + $env:NASM_VER) 'C:\Tools\nasm'; `
-    Remove-Item -Path ($env:TEMP + '\*'), 'C:\Windows\Temp\*' -Recurse -Force -ErrorAction SilentlyContinue
+    @($env:TEMP + '\*', 'C:\Windows\Temp\*') | Where-Object { Test-Path $_ } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue; `
+    exit 0
 
 # --- OPENSSH, ARTIFACT SIGNING, OPENBAO, SCCACHE, CARGO-NEXTEST, PYTHON + FONTTOOLS, WIX ---
 # Win32-OpenSSH is kept off PATH (invoked explicitly at C:\Tools\OpenSSH\OpenSSH-Win64\ssh.exe).
@@ -156,7 +157,8 @@ RUN $env:CARGO_PROFILE_RELEASE_STRIP = 'symbols'; `
     if ($LASTEXITCODE -ne 0) { throw ('cargo install cargo-about failed with exit code ' + $LASTEXITCODE) }; `
     cmd.exe /d /c 'call C:\BuildTools\VC\Auxiliary\Build\vcvars64.bat >nul && cargo install --locked --version %CARGO_CYCLONEDX_VER% cargo-cyclonedx'; `
     if ($LASTEXITCODE -ne 0) { throw ('cargo install cargo-cyclonedx failed with exit code ' + $LASTEXITCODE) }; `
-    Remove-Item -Path 'C:\Users\ContainerAdministrator\.cargo\registry', 'C:\Users\ContainerAdministrator\.cargo\git', ($env:TEMP + '\*') -Recurse -Force -ErrorAction SilentlyContinue
+    @('C:\Users\ContainerAdministrator\.cargo\registry', 'C:\Users\ContainerAdministrator\.cargo\git', ($env:TEMP + '\*')) | Where-Object { Test-Path $_ } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue; `
+    exit 0
 
 # ==============================================================================
 # 3. Full Verification

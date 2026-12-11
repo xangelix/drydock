@@ -113,6 +113,7 @@ jobs:
             }
           }
           $cfg['storage-opts'] = @("size=$($env:STORAGE_SIZE_GB)GB")
+          $cfg['max-concurrent-uploads'] = 2
           $cfg | ConvertTo-Json -Depth 10 | Set-Content -Path $daemonCfgPath -Encoding ASCII
           Restart-Service docker
           docker info --format '{{.Driver}} {{.ServerVersion}}'
@@ -222,9 +223,21 @@ jobs:
           foreach ($t in $tags) {
             & docker tag $localTag $t
             if ($LASTEXITCODE -ne 0) { throw "docker tag $t failed" }
-            Write-Host "Pushing $t..."
-            & docker push $t
-            if ($LASTEXITCODE -ne 0) { throw "docker push $t failed" }
+            $pushed = $false
+            for ($attempt = 1; $attempt -le 4; $attempt++) {
+              Write-Host "Pushing $t (attempt $attempt/4)..."
+              & docker push $t
+              if ($LASTEXITCODE -eq 0) {
+                $pushed = $true
+                break
+              }
+              if ($attempt -lt 4) {
+                $delay = 10 * $attempt
+                Write-Host "docker push $t failed (exit $LASTEXITCODE); retrying in ${delay}s..."
+                Start-Sleep -Seconds $delay
+              }
+            }
+            if (-not $pushed) { throw "docker push $t failed after 4 attempts" }
           }
 
           $digests = (& docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' $tags[0] | Out-String) -split "`r?`n"

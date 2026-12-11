@@ -1,7 +1,7 @@
 image=cachyos/znver4/base
-built_utc=2026-12-11T16:45:20Z
+built_utc=2026-12-11T18:36:02Z
 date_tag=2026-12-11
 upstream_repo=none
 upstream_sha=none
 upstream_short_sha=none
-digest=sha256:f3764a3fece9e9670c562f165272ff85534835b319c520bdeb7fc8b6d19d0be2
+digest=sha256:a4ff33bf260f742f913ec1fd35b675375c538235bf76af423c07b0f956205f6f

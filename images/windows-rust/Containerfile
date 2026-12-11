@@ -1,0 +1,43 @@
+# escape=`
+
+ARG BASE_IMAGE=ghcr.io/xangelix/windows/msvc:latest
+
+FROM ${BASE_IMAGE}
+
+# ==============================================================================
+# 1. Rust (MSVC Toolchains — minimal profile skips ~1 GB of rust-docs HTML)
+# ==============================================================================
+ARG RUST_DATE=2026-10-10
+ARG RUST_RELEASE=1.100.1
+ENV RUST_DATE=$RUST_DATE `
+    RUST_RELEASE=$RUST_RELEASE
+RUN Invoke-WebRequest 'https://win.rustup.rs/x86_64' -OutFile 'rustup-init.exe'; `
+    .\rustup-init.exe -y --profile minimal `
+    --default-toolchain stable-x86_64-pc-windows-msvc `
+    --component clippy,rustfmt,rust-src,llvm-tools-preview `
+    --target wasm32-unknown-unknown; `
+    if ($LASTEXITCODE -ne 0) { throw ('rustup-init failed with exit code ' + $LASTEXITCODE) }; `
+    Remove-Item 'rustup-init.exe' -Force; `
+    $rustup = 'C:\Users\ContainerAdministrator\.cargo\bin\rustup.exe'; `
+    & $rustup toolchain install ('nightly-' + $env:RUST_DATE + '-x86_64-pc-windows-msvc') --profile minimal --component clippy,rustfmt,rust-src --target wasm32-unknown-unknown; `
+    if ($LASTEXITCODE -ne 0) { throw ('Installing nightly-' + $env:RUST_DATE + ' failed with exit code ' + $LASTEXITCODE) }; `
+    & $rustup toolchain install ($env:RUST_RELEASE + '-x86_64-pc-windows-msvc') --profile minimal --component clippy,rustfmt,rust-src,llvm-tools-preview --target wasm32-unknown-unknown; `
+    if ($LASTEXITCODE -ne 0) { throw ('Installing ' + $env:RUST_RELEASE + ' failed with exit code ' + $LASTEXITCODE) }; `
+    Remove-Item -Path 'C:\Users\ContainerAdministrator\.rustup\tmp', 'C:\Users\ContainerAdministrator\.rustup\downloads' -Recurse -Force -ErrorAction SilentlyContinue; `
+    $existing = [Environment]::GetEnvironmentVariable('PATH', [EnvironmentVariableTarget]::Machine); `
+    $paths = @(($existing -split ';'), 'C:\Users\ContainerAdministrator\.cargo\bin') | ForEach-Object { $_ } | Where-Object { $_ -and $_.Trim().Length -gt 0 } | Select-Object -Unique; `
+    [Environment]::SetEnvironmentVariable('PATH', ($paths -join ';'), [EnvironmentVariableTarget]::Machine)
+
+COPY config.toml C:\Users\ContainerAdministrator\.cargo\config.toml
+
+# ==============================================================================
+# 2. Verification
+# ==============================================================================
+RUN function Assert-Ok([string]$What) { if ($LASTEXITCODE -ne 0) { throw ($What + ' exited with code ' + $LASTEXITCODE) } }; `
+    rustup toolchain list; Assert-Ok 'rustup toolchain list'; `
+    cargo --version; Assert-Ok 'cargo --version'; `
+    rustup run ($env:RUST_RELEASE + '-x86_64-pc-windows-msvc') rustc --version; Assert-Ok ('rustc ' + $env:RUST_RELEASE); `
+    $sysroot = (rustup run ($env:RUST_RELEASE + '-x86_64-pc-windows-msvc') rustc --print sysroot | Out-String).Trim(); Assert-Ok ('rustc ' + $env:RUST_RELEASE + ' --print sysroot'); `
+    foreach ($part in @('lib\rustlib\wasm32-unknown-unknown\lib', 'lib\rustlib\x86_64-pc-windows-msvc\bin\llvm-profdata.exe')) { `
+    if (-not (Test-Path (Join-Path $sysroot $part))) { throw ($part + ' is not in ' + $sysroot) }; `
+    }

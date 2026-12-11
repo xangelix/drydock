@@ -1,0 +1,182 @@
+# escape=`
+
+ARG BASE_IMAGE=ghcr.io/xangelix/windows/msvc/rust:latest
+
+FROM ${BASE_IMAGE}
+
+ENV PYTHONUNBUFFERED=1
+
+# ==============================================================================
+# 1. Build, Packaging & Signing Dependencies
+# ==============================================================================
+ARG CMAKE_VER=4.5.1
+ARG NINJA_VER=1.13.2
+ARG GO_VER=1.27.4
+ARG PERL_TAG=SP_54231_64bit
+ARG PERL_VER=5.42.3.1
+ARG NASM_VER=3.02
+ARG OPENSSH_VER=v9.5.0.0p1-Beta
+ARG ARTIFACT_SIGNING_VER=1.0.151
+ARG OPENBAO_VER=2.7.3
+ARG OPENBAO_SHA256=969e4872b21eeee7c9b4cd312e77027e624528ca7bc9dc2361311b97e34e6e90
+ARG SCCACHE_VER=v0.21.0
+ARG CARGO_NEXTEST_VER=0.9.152
+ARG PYTHON_VER=3.15.2
+# WiX v5.0.2 is the last release under MS-RL alone; pinned by MSI SHA-256.
+ARG WIX_VER=5.0.2
+ARG WIX_MSI_SHA256=097383b2773bdd3d76a6a2cd3f4de6357bae59172e1b6fa5ad87ce062074e8d0
+
+ENV CMAKE_VER=$CMAKE_VER `
+    NINJA_VER=$NINJA_VER `
+    GO_VER=$GO_VER `
+    PERL_TAG=$PERL_TAG `
+    PERL_VER=$PERL_VER `
+    NASM_VER=$NASM_VER `
+    OPENSSH_VER=$OPENSSH_VER `
+    ARTIFACT_SIGNING_VER=$ARTIFACT_SIGNING_VER `
+    OPENBAO_VER=$OPENBAO_VER `
+    OPENBAO_SHA256=$OPENBAO_SHA256 `
+    SCCACHE_VER=$SCCACHE_VER `
+    CARGO_NEXTEST_VER=$CARGO_NEXTEST_VER `
+    PYTHON_VER=$PYTHON_VER `
+    WIX_VER=$WIX_VER `
+    WIX_MSI_SHA256=$WIX_MSI_SHA256
+
+# --- CMAKE, NINJA, GO, STRAWBERRY PERL, NASM ---
+RUN Invoke-WebRequest ('https://github.com/Kitware/CMake/releases/download/v' + $env:CMAKE_VER + '/cmake-' + $env:CMAKE_VER + '-windows-x86_64.msi') -OutFile 'cmake.msi'; `
+    $p = Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i', 'cmake.msi', '/quiet', '/norestart', '/qn', 'PATH_ADD_CMAKE_TO_USER=1' -Wait -PassThru; `
+    if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw ('CMake installer failed with exit code ' + $p.ExitCode) }; `
+    Remove-Item 'cmake.msi' -Force; `
+    `
+    Invoke-WebRequest ('https://github.com/ninja-build/ninja/releases/download/v' + $env:NINJA_VER + '/ninja-win.zip') -OutFile 'ninja.zip'; `
+    Expand-Archive -Path 'ninja.zip' -DestinationPath 'C:\Tools\ninja' -Force; `
+    Remove-Item 'ninja.zip' -Force; `
+    `
+    Invoke-WebRequest ('https://go.dev/dl/go' + $env:GO_VER + '.windows-amd64.msi') -OutFile 'go.msi'; `
+    $p = Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i', 'go.msi', '/quiet', '/norestart', '/qn' -Wait -PassThru; `
+    if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw ('Go installer failed with exit code ' + $p.ExitCode) }; `
+    Remove-Item 'go.msi' -Force; `
+    `
+    Invoke-WebRequest ('https://github.com/StrawberryPerl/Perl-Dist-Strawberry/releases/download/' + $env:PERL_TAG + '/strawberry-perl-' + $env:PERL_VER + '-64bit.msi') -OutFile 'perl.msi'; `
+    $p = Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i', 'perl.msi', '/quiet', '/norestart', '/qn' -Wait -PassThru; `
+    if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw ('Strawberry Perl installer failed with exit code ' + $p.ExitCode) }; `
+    Remove-Item 'perl.msi' -Force; `
+    `
+    Invoke-WebRequest ('https://www.nasm.us/pub/nasm/releasebuilds/' + $env:NASM_VER + '/win64/nasm-' + $env:NASM_VER + '-win64.zip') -OutFile 'nasm.zip'; `
+    Expand-Archive -Path 'nasm.zip' -DestinationPath 'C:\Tools' -Force; `
+    Remove-Item 'nasm.zip' -Force; `
+    Move-Item ('C:\Tools\nasm-' + $env:NASM_VER) 'C:\Tools\nasm'; `
+    Remove-Item -Path ($env:TEMP + '\*'), 'C:\Windows\Temp\*' -Recurse -Force -ErrorAction SilentlyContinue
+
+# --- OPENSSH, ARTIFACT SIGNING, OPENBAO, SCCACHE, CARGO-NEXTEST, PYTHON + FONTTOOLS, WIX ---
+# Win32-OpenSSH is kept off PATH (invoked explicitly at C:\Tools\OpenSSH\OpenSSH-Win64\ssh.exe).
+RUN Invoke-WebRequest ('https://github.com/PowerShell/Win32-OpenSSH/releases/download/' + $env:OPENSSH_VER + '/OpenSSH-Win64.zip') -OutFile 'openssh.zip'; `
+    New-Item -ItemType Directory -Force -Path 'C:\Tools\OpenSSH' | Out-Null; `
+    Expand-Archive -Path 'openssh.zip' -DestinationPath 'C:\Tools\OpenSSH' -Force; `
+    Remove-Item 'openssh.zip' -Force; `
+    `
+    Invoke-WebRequest ('https://www.nuget.org/api/v2/package/Microsoft.ArtifactSigning.Client/' + $env:ARTIFACT_SIGNING_VER) -OutFile 'acs.zip'; `
+    Expand-Archive -Path 'acs.zip' -DestinationPath 'C:\Tools\ArtifactSigning' -Force; `
+    Remove-Item 'acs.zip' -Force; `
+    `
+    $zip = 'openbao_' + $env:OPENBAO_VER + '_windows_amd64.zip'; `
+    $url = 'https://github.com/openbao/openbao/releases/download/v' + $env:OPENBAO_VER + '/' + $zip; `
+    Invoke-WebRequest -Uri $url -OutFile 'openbao.zip'; `
+    $hash = (Get-FileHash -Algorithm SHA256 -Path 'openbao.zip').Hash.ToLowerInvariant(); `
+    if ($hash -ne $env:OPENBAO_SHA256.ToLowerInvariant()) { throw ('openbao.zip SHA-256 is ' + $hash + ', not the pinned ' + $env:OPENBAO_SHA256) }; `
+    Expand-Archive -Path 'openbao.zip' -DestinationPath 'C:\Tools\OpenBao' -Force; `
+    Remove-Item 'openbao.zip' -Force; `
+    if (-not (Test-Path 'C:\Tools\OpenBao\bao.exe')) { throw 'bao.exe not found in the OpenBao archive' }; `
+    `
+    Invoke-WebRequest ('https://github.com/mozilla/sccache/releases/download/' + $env:SCCACHE_VER + '/sccache-' + $env:SCCACHE_VER + '-x86_64-pc-windows-msvc.zip') -OutFile 'sccache.zip'; `
+    Expand-Archive -Path 'sccache.zip' -DestinationPath 'C:\Tools\TempSccache' -Force; `
+    Remove-Item 'sccache.zip' -Force; `
+    New-Item -ItemType Directory -Force -Path 'C:\Tools\sccache' | Out-Null; `
+    Move-Item ('C:\Tools\TempSccache\sccache-' + $env:SCCACHE_VER + '-x86_64-pc-windows-msvc\sccache.exe') 'C:\Tools\sccache\sccache.exe'; `
+    Remove-Item 'C:\Tools\TempSccache' -Recurse -Force; `
+    `
+    Invoke-WebRequest ('https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-' + $env:CARGO_NEXTEST_VER + '/cargo-nextest-' + $env:CARGO_NEXTEST_VER + '-x86_64-pc-windows-msvc.zip') -OutFile 'cargo-nextest.zip'; `
+    Expand-Archive -Path 'cargo-nextest.zip' -DestinationPath 'C:\Tools\cargo-nextest' -Force; `
+    Remove-Item 'cargo-nextest.zip' -Force; `
+    `
+    Invoke-WebRequest ('https://www.python.org/ftp/python/' + $env:PYTHON_VER + '/python-' + $env:PYTHON_VER + '-amd64.exe') -OutFile 'python-installer.exe'; `
+    $installArgs = @('/quiet', 'InstallAllUsers=1', 'TargetDir=C:\Python', 'PrependPath=0', 'Include_test=0', 'Include_doc=0', 'Include_tcltk=0', 'Include_launcher=0'); `
+    $p = Start-Process -FilePath 'python-installer.exe' -ArgumentList $installArgs -Wait -PassThru; `
+    if ($p.ExitCode -ne 0) { throw ('Python installer failed with exit code ' + $p.ExitCode) }; `
+    Remove-Item 'python-installer.exe' -Force; `
+    if (-not (Test-Path 'C:\Python\python.exe')) { throw 'Python installation failed: python.exe missing' }; `
+    Copy-Item 'C:\Python\python.exe' -Destination 'C:\Python\python3.exe' -Force; `
+    & 'C:\Python\python.exe' -m pip install --no-cache-dir --upgrade pip fonttools; `
+    if ($LASTEXITCODE -ne 0) { throw ('pip install failed with exit code ' + $LASTEXITCODE) }; `
+    `
+    $wixUrl = 'https://github.com/wixtoolset/wix/releases/download/v' + $env:WIX_VER + '/wix-cli-x64.msi'; `
+    Invoke-WebRequest -Uri $wixUrl -OutFile 'wix.msi'; `
+    $wixHash = (Get-FileHash -Algorithm SHA256 -Path 'wix.msi').Hash.ToLowerInvariant(); `
+    if ($wixHash -ne $env:WIX_MSI_SHA256.ToLowerInvariant()) { throw ('wix.msi SHA-256 is ' + $wixHash + ', not the pinned ' + $env:WIX_MSI_SHA256) }; `
+    $p = Start-Process -FilePath 'msiexec.exe' -ArgumentList '/i', 'wix.msi', '/qn', '/norestart' -Wait -PassThru; `
+    if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { throw ('WiX installer failed with exit code ' + $p.ExitCode) }; `
+    Remove-Item 'wix.msi' -Force; `
+    Remove-Item -Path ($env:TEMP + '\*'), 'C:\Windows\Temp\*' -Recurse -Force -ErrorAction SilentlyContinue; `
+    `
+    $existing = [Environment]::GetEnvironmentVariable('PATH', [EnvironmentVariableTarget]::Machine); `
+    $paths = @( `
+    ($existing -split ';'), `
+    'C:\Python', `
+    'C:\Python\Scripts', `
+    'C:\Program Files\CMake\bin', `
+    'C:\Program Files\Go\bin', `
+    'C:\Strawberry\c\bin', `
+    'C:\Strawberry\perl\site\bin', `
+    'C:\Strawberry\perl\bin', `
+    'C:\Tools\nasm', `
+    'C:\Tools\ninja', `
+    'C:\Tools\OpenBao', `
+    'C:\Tools\sccache', `
+    'C:\Tools\cargo-nextest' `
+    ) | ForEach-Object { $_ } | Where-Object { $_ -and $_.Trim().Length -gt 0 } | Select-Object -Unique; `
+    [Environment]::SetEnvironmentVariable('PATH', ($paths -join ';'), [EnvironmentVariableTarget]::Machine); `
+    `
+    $dlib = 'C:\Tools\ArtifactSigning\bin\x64\Azure.CodeSigning.Dlib.dll'; `
+    if (-not (Test-Path $dlib)) { throw ('Could not find Azure.CodeSigning.Dlib.dll at expected path: ' + $dlib) }; `
+    [Environment]::SetEnvironmentVariable('DlibPath', $dlib, [EnvironmentVariableTarget]::Machine)
+
+# ==============================================================================
+# 2. Pinned Cargo CLI Tools (built stripped inside vcvars64; caches cleaned)
+# ==============================================================================
+ARG READ_AFTER_LINK_VER=0.1.1
+ARG CARGO_ABOUT_VER=0.9.3
+ARG CARGO_CYCLONEDX_VER=0.5.10
+ENV READ_AFTER_LINK_VER=$READ_AFTER_LINK_VER `
+    CARGO_ABOUT_VER=$CARGO_ABOUT_VER `
+    CARGO_CYCLONEDX_VER=$CARGO_CYCLONEDX_VER
+RUN $env:CARGO_PROFILE_RELEASE_STRIP = 'symbols'; `
+    cmd.exe /d /c 'call C:\BuildTools\VC\Auxiliary\Build\vcvars64.bat >nul && cargo install --locked --version %READ_AFTER_LINK_VER% read-after-link'; `
+    if ($LASTEXITCODE -ne 0) { throw ('cargo install read-after-link failed with exit code ' + $LASTEXITCODE) }; `
+    cmd.exe /d /c 'call C:\BuildTools\VC\Auxiliary\Build\vcvars64.bat >nul && cargo install --locked --version %CARGO_ABOUT_VER% --features cli cargo-about'; `
+    if ($LASTEXITCODE -ne 0) { throw ('cargo install cargo-about failed with exit code ' + $LASTEXITCODE) }; `
+    cmd.exe /d /c 'call C:\BuildTools\VC\Auxiliary\Build\vcvars64.bat >nul && cargo install --locked --version %CARGO_CYCLONEDX_VER% cargo-cyclonedx'; `
+    if ($LASTEXITCODE -ne 0) { throw ('cargo install cargo-cyclonedx failed with exit code ' + $LASTEXITCODE) }; `
+    Remove-Item -Path 'C:\Users\ContainerAdministrator\.cargo\registry', 'C:\Users\ContainerAdministrator\.cargo\git', ($env:TEMP + '\*') -Recurse -Force -ErrorAction SilentlyContinue
+
+# ==============================================================================
+# 3. Full Verification
+# ==============================================================================
+RUN function Assert-Ok([string]$What) { if ($LASTEXITCODE -ne 0) { throw ($What + ' exited with code ' + $LASTEXITCODE) } }; `
+    function Assert-Version([string]$What, [string]$Printed, [string]$Want) { if (-not (($Printed -split '\s+') -contains $Want)) { throw ($What + ' printed ' + $Printed + ', not version ' + $Want) } }; `
+    cargo nextest --version; Assert-Ok 'cargo nextest --version'; `
+    $about = (cargo about --version | Out-String).Trim(); Assert-Ok 'cargo about --version'; Write-Host $about; Assert-Version 'cargo about --version' $about $env:CARGO_ABOUT_VER; `
+    $cyclonedx = (cargo cyclonedx --version | Out-String).Trim(); Assert-Ok 'cargo cyclonedx --version'; Write-Host $cyclonedx; Assert-Version 'cargo cyclonedx --version' $cyclonedx $env:CARGO_CYCLONEDX_VER; `
+    $wix = @(Get-ChildItem -Path $env:ProgramFiles -Directory -Filter 'WiX Toolset*' | ForEach-Object { Join-Path $_.FullName 'bin\wix.exe' } | Where-Object { Test-Path $_ }); `
+    if ($wix.Count -ne 1) { throw ('expected one wix.exe under Program Files, found ' + $wix.Count) }; `
+    $wixVersion = (& $wix[0] --version | Out-String).Trim(); Assert-Ok 'wix --version'; Write-Host ('wix ' + $wixVersion); `
+    if (-not $wixVersion.StartsWith($env:WIX_VER + '+')) { throw ('wix --version printed ' + $wixVersion + ', not ' + $env:WIX_VER) }; `
+    cmake --version; Assert-Ok 'cmake --version'; `
+    ninja --version; Assert-Ok 'ninja --version'; `
+    go version; Assert-Ok 'go version'; `
+    perl --version; Assert-Ok 'perl --version'; `
+    nasm -v; Assert-Ok 'nasm -v'; `
+    bao version; Assert-Ok 'bao version'; `
+    sccache --version; Assert-Ok 'sccache --version'; `
+    read-after-link --version; Assert-Ok 'read-after-link --version'; `
+    python3 --version; Assert-Ok 'python3 --version'; `
+    python3 -m pip show fonttools; Assert-Ok 'pip show fonttools'

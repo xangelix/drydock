@@ -1,0 +1,114 @@
+# escape=`
+
+ARG BASE_IMAGE=ghcr.io/xangelix/windows/base:latest
+
+FROM ${BASE_IMAGE}
+
+# ==============================================================================
+# 1. Visual Studio 2022 Build Tools (MSVC, Win11 SDK, UCRT, LLVM/Clang)
+# ==============================================================================
+ARG VS_SDK_VER=26100
+ENV VS_SDK_VER=$VS_SDK_VER
+RUN Invoke-WebRequest 'https://aka.ms/vs/17/release/vs_buildtools.exe' -OutFile 'C:\vs_buildtools.exe'; `
+    Write-Host 'Installing Visual Studio Build Tools...'; `
+    $sdkComponent = 'Microsoft.VisualStudio.Component.Windows11SDK.' + $env:VS_SDK_VER; `
+    $vsArgs = New-Object 'System.Collections.Generic.List[string]'; `
+    $vsArgs.Add('--quiet'); `
+    $vsArgs.Add('--wait'); `
+    $vsArgs.Add('--norestart'); `
+    $vsArgs.Add('--nocache'); `
+    $vsArgs.Add('--installPath'); `
+    $vsArgs.Add('C:\BuildTools'); `
+    $vsArgs.Add('--add'); $vsArgs.Add('Microsoft.VisualStudio.Workload.VCTools'); `
+    $vsArgs.Add('--add'); $vsArgs.Add('Microsoft.VisualStudio.Component.VC.Tools.x86.x64'); `
+    $vsArgs.Add('--add'); $vsArgs.Add($sdkComponent); `
+    $vsArgs.Add('--add'); $vsArgs.Add('Microsoft.Component.VC.Runtime.UCRTSDK'); `
+    $vsArgs.Add('--add'); $vsArgs.Add('Microsoft.VisualStudio.Component.VC.Llvm.Clang'); `
+    $vsArgs.Add('--add'); $vsArgs.Add('Microsoft.VisualStudio.Component.VC.Llvm.ClangToolset'); `
+    Write-Host ('VS args: ' + ($vsArgs -join ' ')); `
+    $p = Start-Process -FilePath 'C:\vs_buildtools.exe' -ArgumentList $vsArgs -Wait -PassThru; `
+    if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { `
+    Write-Host ('VS installer exit code: ' + $p.ExitCode); `
+    $logs = Get-ChildItem -Path $env:TEMP -Filter 'dd_*' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 5; `
+    foreach ($l in $logs) { `
+    Write-Host ('--- ' + $l.FullName + ' ---'); `
+    Get-Content -Path $l.FullName -Tail 120 -ErrorAction SilentlyContinue; `
+    }; `
+    throw ('VS Installer failed with exit code ' + $p.ExitCode); `
+    }; `
+    Remove-Item 'C:\vs_buildtools.exe' -Force; `
+    Start-Sleep -Seconds 10; `
+    Stop-Process -Name 'vctip', 'setup', 'vs_setup_bootstrapper' -Force -ErrorAction SilentlyContinue; `
+    Remove-Item -Path ($env:TEMP + '\*'), 'C:\Windows\Temp\*' -Recurse -Force -ErrorAction SilentlyContinue; `
+    $kitRoots = @('C:\Program Files (x86)\Windows Kits\10\bin', 'C:\Program Files\Windows Kits\10\bin') | Where-Object { Test-Path $_ }; `
+    if (-not $kitRoots -or $kitRoots.Count -eq 0) { `
+    throw 'Build Tools finished, but Windows Kits bin folder was not found. SDK component likely missing.'; `
+    }
+
+# ==============================================================================
+# 2. Git for Windows & Visual Studio Environment Fixes
+# ==============================================================================
+ARG GIT_TAG=v2.56.1.windows.2
+ARG GIT_VER=2.56.1.2
+ENV GIT_TAG=$GIT_TAG `
+    GIT_VER=$GIT_VER
+RUN Invoke-WebRequest ('https://github.com/git-for-windows/git/releases/download/' + $env:GIT_TAG + '/Git-' + $env:GIT_VER + '-64-bit.exe') -OutFile 'git-install.exe'; `
+    $p = Start-Process -FilePath 'git-install.exe' -ArgumentList '/VERYSILENT', '/NORESTART', '/NOCANCEL', '/SP-', '/CLOSEAPPLICATIONS', '/RESTARTAPPLICATIONS' -Wait -PassThru; `
+    if ($p.ExitCode -ne 0) { throw ('Git installer failed with exit code ' + $p.ExitCode) }; `
+    Remove-Item 'git-install.exe' -Force; `
+    Remove-Item -Path ($env:TEMP + '\*'), 'C:\Windows\Temp\*' -Recurse -Force -ErrorAction SilentlyContinue; `
+    `
+    $kitRoots = @('C:\Program Files (x86)\Windows Kits\10\bin', 'C:\Program Files\Windows Kits\10\bin') | Where-Object { Test-Path $_ }; `
+    if (-not $kitRoots -or @($kitRoots).Count -eq 0) { throw 'Windows SDK bin root not found.' }; `
+    $signtool = Get-ChildItem -Path $kitRoots -Filter 'signtool.exe' -Recurse -ErrorAction SilentlyContinue | `
+    Where-Object { $_.FullName -match '\\x64\\signtool\.exe$' } | `
+    Sort-Object FullName -Descending | `
+    Select-Object -First 1; `
+    if (-not $signtool) { throw 'Could not find x64 signtool.exe in Windows Kits bin folders.' }; `
+    $signtoolPath = $signtool.Directory.FullName; `
+    Write-Host ('Found SignTool at: ' + $signtool.FullName); `
+    $existing = [Environment]::GetEnvironmentVariable('PATH', [EnvironmentVariableTarget]::Machine); `
+    $paths = @( `
+    ($existing -split ';'), `
+    'C:\Program Files\Git\cmd', `
+    'C:\BuildTools\VC\Tools\Llvm\x64\bin', `
+    'C:\Program Files (x86)\Microsoft Visual Studio\Installer', `
+    'C:\BuildTools\VC\Auxiliary\Build', `
+    $signtoolPath `
+    ) | ForEach-Object { $_ } | Where-Object { $_ -and $_.Trim().Length -gt 0 } | Select-Object -Unique; `
+    $newPath = $paths -join ';'; `
+    [Environment]::SetEnvironmentVariable('PATH', $newPath, [EnvironmentVariableTarget]::Machine); `
+    $env:PATH = $newPath; `
+    [Environment]::SetEnvironmentVariable('LIBCLANG_PATH', 'C:\BuildTools\VC\Tools\Llvm\x64\bin', [EnvironmentVariableTarget]::Machine); `
+    [Environment]::SetEnvironmentVariable('VCINSTALLDIR', 'C:\BuildTools\VC\', [EnvironmentVariableTarget]::Machine); `
+    [Environment]::SetEnvironmentVariable('VSINSTALLDIR', 'C:\BuildTools\', [EnvironmentVariableTarget]::Machine); `
+    `
+    $instancesPath = 'C:\ProgramData\Microsoft\VisualStudio\Packages\_Instances'; `
+    if (Test-Path $instancesPath) { `
+    $stateFiles = Get-ChildItem -Path $instancesPath -Filter 'state.json' -Recurse -ErrorAction SilentlyContinue; `
+    $q = [char]34; `
+    foreach ($sf in $stateFiles) { `
+    $content = Get-Content -Path $sf.FullName -Raw; `
+    $content = $content -replace ('(?i)' + $q + 'isComplete' + $q + '\s*:\s*false'), ($q + 'isComplete' + $q + ':true'); `
+    $content = $content -replace ('(?i)' + $q + 'isLaunchable' + $q + '\s*:\s*false'), ($q + 'isLaunchable' + $q + ':true'); `
+    $content = $content -replace ('(?i)' + $q + 'isRebootRequired' + $q + '\s*:\s*true'), ($q + 'isRebootRequired' + $q + ':false'); `
+    [System.IO.File]::WriteAllText($sf.FullName, $content); `
+    } `
+    }; `
+    `
+    $proxyDir = 'C:\Program Files (x86)\Microsoft Visual Studio'; `
+    if (-not (Test-Path $proxyDir)) { New-Item -ItemType Directory -Force -Path $proxyDir | Out-Null }; `
+    $batLines = @('@echo off', ('call ' + [char]34 + 'C:\BuildTools\VC\Auxiliary\Build\vcvarsall.bat' + [char]34 + ' %*')); `
+    Set-Content -Path ($proxyDir + '\vcvarsall.bat') -Value $batLines -Encoding ASCII
+
+# ==============================================================================
+# 3. Verification
+# ==============================================================================
+RUN function Assert-Ok([string]$What) { if ($LASTEXITCODE -ne 0) { throw ($What + ' exited with code ' + $LASTEXITCODE) } }; `
+    $vs = (& 'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe' -latest -products * -property installationPath | Out-String).Trim(); `
+    if (-not $vs) { throw 'vswhere.exe returned no installation path' }; `
+    Write-Host ('vswhere: ' + $vs); `
+    clang --version; Assert-Ok 'clang --version'; `
+    git --version; Assert-Ok 'git --version'; `
+    dotnet --info; Assert-Ok 'dotnet --info'; `
+    signtool /? | Out-Null

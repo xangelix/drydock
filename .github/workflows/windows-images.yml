@@ -1,0 +1,103 @@
+name: Build Windows Images
+
+on:
+  schedule:
+    # 08:47 UTC every Sunday (avoids the :00 scheduler peak)
+    - cron: "47 8 * * 0"
+  workflow_dispatch:
+    inputs:
+      from_tier:
+        description: "Starting tier to rebuild (skips heavier lower layers when iterating on upper tiers)"
+        required: false
+        default: "base"
+        type: choice
+        options:
+          - base
+          - msvc
+          - rust
+          - common
+  push:
+    branches:
+      - main
+    paths:
+      - "images/windows-base/**"
+      - "images/windows-msvc/**"
+      - "images/windows-rust/**"
+      - "images/windows-rust-common/**"
+      - ".github/workflows/_build-windows-image.yml"
+      - ".github/workflows/windows-images.yml"
+
+jobs:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      owner: ${{ steps.info.outputs.owner }}
+    steps:
+      - id: info
+        run: echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "${GITHUB_OUTPUT}"
+
+  windows-base:
+    needs: [meta]
+    if: ${{ github.event_name != 'workflow_dispatch' || inputs.from_tier == 'base' }}
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/_build-windows-image.yml
+    with:
+      image_name: windows/base
+      recipe: windows-base
+      runner: windows-2025
+      reclaim_disk: false
+      smoke_test_args: "dotnet --info"
+      retention_count: 14
+
+  windows-msvc:
+    needs: [meta, windows-base]
+    if: ${{ always() && needs.meta.result == 'success' && (needs.windows-base.result == 'success' || needs.windows-base.result == 'skipped') && (github.event_name != 'workflow_dispatch' || inputs.from_tier == 'base' || inputs.from_tier == 'msvc') }}
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/_build-windows-image.yml
+    with:
+      image_name: windows/msvc
+      recipe: windows-msvc
+      runner: windows-2025
+      reclaim_disk: true
+      storage_size_gb: 60
+      build_args: ${{ needs.windows-base.outputs.digest != '' && format('BASE_IMAGE=ghcr.io/{0}/windows/base@{1}', needs.meta.outputs.owner, needs.windows-base.outputs.digest) || format('BASE_IMAGE=ghcr.io/{0}/windows/base:latest', needs.meta.outputs.owner) }}
+      smoke_test_args: "clang --version; git --version; dotnet --info"
+      retention_count: 14
+
+  windows-rust:
+    needs: [meta, windows-msvc]
+    if: ${{ always() && needs.meta.result == 'success' && (needs.windows-msvc.result == 'success' || needs.windows-msvc.result == 'skipped') && (github.event_name != 'workflow_dispatch' || inputs.from_tier == 'base' || inputs.from_tier == 'msvc' || inputs.from_tier == 'rust') }}
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/_build-windows-image.yml
+    with:
+      image_name: windows/msvc/rust
+      recipe: windows-rust
+      runner: windows-2025
+      reclaim_disk: true
+      storage_size_gb: 60
+      build_args: ${{ needs.windows-msvc.outputs.digest != '' && format('BASE_IMAGE=ghcr.io/{0}/windows/msvc@{1}', needs.meta.outputs.owner, needs.windows-msvc.outputs.digest) || format('BASE_IMAGE=ghcr.io/{0}/windows/msvc:latest', needs.meta.outputs.owner) }}
+      smoke_test_args: "rustc --version; cargo --version; rustup toolchain list"
+      retention_count: 14
+
+  windows-rust-common:
+    needs: [meta, windows-rust]
+    if: ${{ always() && needs.meta.result == 'success' && (needs.windows-rust.result == 'success' || needs.windows-rust.result == 'skipped') }}
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/_build-windows-image.yml
+    with:
+      image_name: windows/msvc/rust/common
+      recipe: windows-rust-common
+      runner: windows-2025
+      reclaim_disk: true
+      storage_size_gb: 60
+      build_args: ${{ needs.windows-rust.outputs.digest != '' && format('BASE_IMAGE=ghcr.io/{0}/windows/msvc/rust@{1}', needs.meta.outputs.owner, needs.windows-rust.outputs.digest) || format('BASE_IMAGE=ghcr.io/{0}/windows/msvc/rust:latest', needs.meta.outputs.owner) }}
+      smoke_test_args: "rustc --version; cargo nextest --version; clang --version; cmake --version; bao version"
+      retention_count: 14

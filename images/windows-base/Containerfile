@@ -1,0 +1,4 @@
+FROM mcr.microsoft.com/dotnet/sdk:8.0-windowsservercore-ltsc2025
+
+# Default to PowerShell with strict error handling and quiet progress bars.
+SHELL ["powershell", "-Command", "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue';"]

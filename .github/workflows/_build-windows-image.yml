@@ -1,0 +1,295 @@
+name: Reusable Windows Container Image Builder (Docker)
+
+on:
+  workflow_call:
+    inputs:
+      image_name:
+        description: "GHCR package path under owner (e.g. windows/rust-msvc)"
+        required: true
+        type: string
+      recipe:
+        description: "Folder under images/ containing Containerfile (defaults to image_name)"
+        required: false
+        default: ""
+        type: string
+      runner:
+        description: "GitHub Actions Windows runner label"
+        required: false
+        default: "windows-2025"
+        type: string
+      build_args:
+        description: "Optional newline-separated KEY=VALUE build arguments"
+        required: false
+        default: ""
+        type: string
+      smoke_test_args:
+        description: "Optional PowerShell command passed to 'docker run --rm <image> powershell -Command <cmd>'"
+        required: false
+        default: ""
+        type: string
+      reclaim_disk:
+        description: "Purge unused preinstalled runner SDKs before building"
+        required: false
+        default: true
+        type: boolean
+      storage_size_gb:
+        description: "Docker Windows container layer VHDX size limit in GB"
+        required: false
+        default: 60
+        type: number
+      retention_count:
+        description: "Number of tagged versions to keep on GHCR (in addition to latest)"
+        required: false
+        default: 14
+        type: number
+    outputs:
+      digest:
+        description: "Published OCI manifest digest"
+        value: ${{ jobs.build-and-push.outputs.digest }}
+      image_ref:
+        description: "Published GHCR image repository reference"
+        value: ${{ jobs.build-and-push.outputs.image_ref }}
+
+jobs:
+  build-and-push:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 180
+    concurrency:
+      group: build-${{ inputs.image_name }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      packages: write
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+      image_ref: ${{ steps.meta.outputs.image_ref }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Reclaim runner disk space & configure Docker storage limit
+        shell: pwsh
+        env:
+          RECLAIM_DISK: ${{ inputs.reclaim_disk }}
+          STORAGE_SIZE_GB: ${{ inputs.storage_size_gb }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Host "=== Disk space before cleanup ==="
+          Get-PSDrive C
+
+          if ($env:RECLAIM_DISK -eq 'true') {
+            $purgePaths = @(
+              'C:\Program Files (x86)\Android',
+              'C:\Android',
+              'C:\Program Files\Microsoft Visual Studio',
+              'C:\msys64',
+              'C:\Strawberry',
+              'C:\vcpkg',
+              'C:\SeleniumWebDrivers',
+              'C:\hostedtoolcache\windows',
+              'C:\ProgramData\Chocolatey\cache',
+              'C:\Windows\Temp\*'
+            )
+            foreach ($p in $purgePaths) {
+              if (Test-Path $p) {
+                Write-Host "Removing $p ..."
+                Remove-Item -Path $p -Recurse -Force -ErrorAction SilentlyContinue
+              }
+            }
+          }
+
+          docker system prune -a --volumes -f
+
+          # Increase default Windows container layer VHDX size from 20 GB so heavy
+          # toolchains (Visual Studio Build Tools + Rust) never hit ERROR_DISK_FULL.
+          $daemonCfgPath = 'C:\ProgramData\docker\config\daemon.json'
+          New-Item -ItemType Directory -Force -Path (Split-Path $daemonCfgPath) | Out-Null
+          $cfg = @{}
+          if (Test-Path $daemonCfgPath) {
+            $raw = Get-Content -Path $daemonCfgPath -Raw
+            if ($raw.Trim().Length -gt 0) {
+              $cfg = $raw | ConvertFrom-Json -AsHashtable
+            }
+          }
+          $cfg['storage-opts'] = @("size=$($env:STORAGE_SIZE_GB)GB")
+          $cfg | ConvertTo-Json -Depth 10 | Set-Content -Path $daemonCfgPath -Encoding ASCII
+          Restart-Service docker
+          docker info --format '{{.Driver}} {{.ServerVersion}}'
+
+          Write-Host "=== Disk space after cleanup ==="
+          Get-PSDrive C
+
+      - name: Resolve metadata
+        id: meta
+        shell: pwsh
+        env:
+          IMAGE_NAME: ${{ inputs.image_name }}
+          RECIPE: ${{ inputs.recipe }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $owner = $env:GITHUB_REPOSITORY_OWNER.ToLowerInvariant()
+          $imageRef = "ghcr.io/$owner/$($env:IMAGE_NAME)"
+          $recipeDir = if ($env:RECIPE) { $env:RECIPE } else { $env:IMAGE_NAME }
+          $dateTag = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd')
+          $createdIso = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+          $shortSha = $env:GITHUB_SHA.Substring(0, 7)
+
+          @(
+            "image_ref=$imageRef"
+            "recipe_dir=$recipeDir"
+            "date_tag=$dateTag"
+            "created_iso=$createdIso"
+            "short_sha=$shortSha"
+          ) | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Log in to GHCR
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:GITHUB_TOKEN | docker login ghcr.io -u $env:GITHUB_ACTOR --password-stdin
+          if ($LASTEXITCODE -ne 0) { throw "docker login failed with exit code $LASTEXITCODE" }
+
+      - name: Build Windows container image with Docker
+        shell: pwsh
+        env:
+          IMAGE_NAME: ${{ inputs.image_name }}
+          RECIPE_DIR: ${{ steps.meta.outputs.recipe_dir }}
+          BUILD_ARGS: ${{ inputs.build_args }}
+          CREATED_ISO: ${{ steps.meta.outputs.created_iso }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $localTag = "local/$($env:IMAGE_NAME):build"
+          $cmd = [System.Collections.Generic.List[string]]@(
+            'build',
+            '--pull',
+            '--no-cache',
+            '--file', "images/$($env:RECIPE_DIR)/Containerfile",
+            '--label', "org.opencontainers.image.title=$($env:IMAGE_NAME)",
+            '--label', "org.opencontainers.image.source=https://github.com/$($env:GITHUB_REPOSITORY)",
+            '--label', "org.opencontainers.image.created=$($env:CREATED_ISO)",
+            '--label', "org.opencontainers.image.revision=$($env:GITHUB_SHA)"
+          )
+
+          if ($env:BUILD_ARGS) {
+            foreach ($line in ($env:BUILD_ARGS -split "`r?`n")) {
+              $trimmed = $line.Trim()
+              if ($trimmed.Length -gt 0) {
+                $cmd.Add('--build-arg')
+                $cmd.Add($trimmed)
+              }
+            }
+          }
+
+          $cmd.Add('-t')
+          $cmd.Add($localTag)
+          $cmd.Add("images/$($env:RECIPE_DIR)")
+
+          Write-Host "Running: docker $($cmd -join ' ')"
+          & docker @cmd
+          if ($LASTEXITCODE -ne 0) { throw "docker build failed with exit code $LASTEXITCODE" }
+
+      - name: Smoke-test built image
+        if: ${{ inputs.smoke_test_args != '' }}
+        shell: pwsh
+        env:
+          IMAGE_NAME: ${{ inputs.image_name }}
+          SMOKE_TEST_ARGS: ${{ inputs.smoke_test_args }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & docker run --rm "local/$($env:IMAGE_NAME):build" powershell -Command $env:SMOKE_TEST_ARGS
+          if ($LASTEXITCODE -ne 0) { throw "smoke test failed with exit code $LASTEXITCODE" }
+
+      - name: Push tags to GHCR
+        id: push
+        shell: pwsh
+        env:
+          IMAGE_NAME: ${{ inputs.image_name }}
+          IMAGE_REF: ${{ steps.meta.outputs.image_ref }}
+          DATE_TAG: ${{ steps.meta.outputs.date_tag }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $localTag = "local/$($env:IMAGE_NAME):build"
+          $tags = @(
+            "$($env:IMAGE_REF):latest",
+            "$($env:IMAGE_REF):$($env:DATE_TAG)",
+            "$($env:IMAGE_REF):$($env:DATE_TAG)-$($env:SHORT_SHA)"
+          )
+
+          foreach ($t in $tags) {
+            & docker tag $localTag $t
+            if ($LASTEXITCODE -ne 0) { throw "docker tag $t failed" }
+            Write-Host "Pushing $t..."
+            & docker push $t
+            if ($LASTEXITCODE -ne 0) { throw "docker push $t failed" }
+          }
+
+          $digests = (& docker inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' $tags[0] | Out-String) -split "`r?`n"
+          $matched = $digests | Where-Object { $_ -like "$($env:IMAGE_REF)@sha256:*" } | Select-Object -First 1
+          if (-not $matched -or ($matched -notmatch '@(sha256:[0-9a-f]{64})$')) {
+            throw "Failed to parse pushed digest for $($env:IMAGE_REF) from: $($digests -join ', ')"
+          }
+          $digest = $Matches[1]
+          "digest=$digest" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Published $($env:IMAGE_REF)@$digest"
+
+      - name: Prune old GHCR image versions
+        uses: dataaxiom/ghcr-cleanup-action@v1
+        with:
+          packages: ${{ inputs.image_name }}
+          keep-n-tagged: ${{ inputs.retention_count }}
+          exclude-tags: latest
+          delete-untagged: true
+
+      - name: Record build state (resets 60-day cron timer)
+        shell: bash
+        env:
+          IMAGE_NAME: ${{ inputs.image_name }}
+          DATE_TAG: ${{ steps.meta.outputs.date_tag }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          BUILT_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          PRIMARY_TAG="${DATE_TAG}-${SHORT_SHA}"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          STATE_FILE="state/${IMAGE_NAME}.txt"
+          PUSHED=0
+          for attempt in 1 2 3 4 5 6; do
+            git fetch origin "${GITHUB_REF_NAME}"
+            git reset --hard FETCH_HEAD
+
+            mkdir -p "$(dirname "${STATE_FILE}")"
+            cat <<EOF > "${STATE_FILE}"
+          image=${IMAGE_NAME}
+          built_utc=${BUILT_UTC}
+          tag=${PRIMARY_TAG}
+          date_tag=${DATE_TAG}
+          digest=${IMAGE_DIGEST}
+          EOF
+
+            git add "${STATE_FILE}"
+            if git diff --cached --quiet; then
+              echo "No state changes to commit."
+              PUSHED=1
+              break
+            fi
+
+            git commit -m "chore(${IMAGE_NAME}): record build ${PRIMARY_TAG}"
+            if git push origin "HEAD:${GITHUB_REF_NAME}"; then
+              PUSHED=1
+              break
+            fi
+            echo "Push attempt ${attempt} failed; retrying..."
+            sleep "$((2 + RANDOM % 5))"
+          done
+          if [[ "${PUSHED}" -ne 1 ]]; then
+            echo "Failed to push build state after 6 attempts." >&2
+            exit 1
+          fi

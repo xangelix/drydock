@@ -1,7 +1,7 @@
 image=arch/vulkan/transcribecpp/jobs
-built_utc=2026-12-11T16:58:15Z
+built_utc=2026-12-11T18:50:46Z
 date_tag=2026-12-11
 upstream_repo=xangelix/capstan
 upstream_sha=87152e07d5a20043776b90ac4b2ea698fc4d0363
 upstream_short_sha=87152e0
-digest=sha256:7db8e7c542cab6992dc94282c6d0c7aa59d2e57531614fc264ac4d1105f81ce8
+digest=sha256:7f46946de4084ae39cb2a0f8e3a0e2b4dae811f5385749e1d4e1f8e194cd3bd3

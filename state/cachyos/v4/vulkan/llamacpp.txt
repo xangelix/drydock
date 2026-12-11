@@ -1,7 +1,7 @@
 image=cachyos/v4/vulkan/llamacpp
-built_utc=2026-12-11T17:01:28Z
+built_utc=2026-12-11T18:47:09Z
 date_tag=2026-12-11
 upstream_repo=ggml-org/llama.cpp
-upstream_sha=9a0a0c97b0614a1ac773eb3f7a5e36392bb3fea5
-upstream_short_sha=9a0a0c9
-digest=sha256:0f5ea0c084d6de84146f69be4b670ef8a528f8afbeea0f6c6e2b74c1738df38b
+upstream_sha=cc063c92ce1f190ae0613dc6128f3bfe85f20e5f
+upstream_short_sha=cc063c9
+digest=sha256:426254aa9c9a675cf2ccf8a6b5b4a340eda1b04b8d141a0ad76942c33162ac15

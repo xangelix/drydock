@@ -138,8 +138,8 @@ PIP_DISABLE_PIP_VERSION_CHECK=1 "${HOME}/fonttools/bin/pip" install --quiet --no
 say "Shell environment (~/.zshenv, git credential helper, cache cleanup)"
 if [ -n "${GUEST_DATA_MOUNT}" ]; then
     admin_plist="${GUEST_DATA_MOUNT}/private/var/db/dslocal/nodes/Default/users/admin.plist"
-    [ -r "${admin_plist}" ] || fail "missing guest user record: ${admin_plist}"
-    login_shell="$(/usr/bin/plutil -extract shell.0 raw -o - "${admin_plist}")"
+    sudo -n test -r "${admin_plist}" || fail "missing guest user record: ${admin_plist}"
+    login_shell="$(sudo -n /usr/bin/plutil -extract shell.0 raw -o - "${admin_plist}")"
 else
     login_shell="$(dscl . -read "/Users/$(id -un)" UserShell | awk '{ print $2 }')"
 fi
@@ -180,7 +180,10 @@ apple_clang() {
 
 strip_mount() {
     if [ -n "${GUEST_DATA_MOUNT}" ]; then
-        printf '%s\n' "${1#"${GUEST_DATA_MOUNT}"}"
+        local p="$1"
+        p="${p#"/private${GUEST_DATA_MOUNT}"}"
+        p="${p#"${GUEST_DATA_MOUNT}"}"
+        printf '%s\n' "${p}"
     else
         printf '%s\n' "$1"
     fi
@@ -188,7 +191,12 @@ strip_mount() {
 
 if [ -n "${GUEST_DATA_MOUNT}" ]; then
     v_macos="${GUEST_MACOS_VERSION} (${GUEST_MACOS_BUILD})"
-    v_clt="$(pkgutil --volume "${GUEST_DATA_MOUNT}" --pkg-info=com.apple.pkg.CLTools_Executables | awk '/^version:/ { print $2 }')"
+    clt_receipt="${GUEST_DATA_MOUNT}/private/var/db/receipts/com.apple.pkg.CLTools_Executables.plist"
+    if [ -r "${clt_receipt}" ]; then
+        v_clt="$(/usr/bin/plutil -extract PackageVersion raw -o - "${clt_receipt}")"
+    else
+        v_clt="$(pkgutil --volume "${GUEST_DATA_MOUNT}" --pkg-info=com.apple.pkg.CLTools_Executables | awk '/^version:/ { print $2 }')"
+    fi
     v_disk="$(df -k "${GUEST_DATA_MOUNT}" | awk 'NR == 2 { printf "%.0f GB", $2 * 1024 / 1e9 }')"
     v_recovery="${GUEST_RECOVERY_STATE:-deleted}"
 else
@@ -267,10 +275,18 @@ v_socat="$("${brew_bin}/socat" -V | awk '$1 == "socat" && $2 == "version" { prin
     brew list --cask --versions
     echo "# Installer receipts (pkgutil)"
     if [ -n "${GUEST_DATA_MOUNT}" ]; then
-        pkgutil --volume "${GUEST_DATA_MOUNT}" --pkgs | sort | while read -r pkg; do
-            ver="$(pkgutil --volume "${GUEST_DATA_MOUNT}" --pkg-info "${pkg}" 2>/dev/null | awk '/^version:/ { print $2 }' || true)"
-            printf '%s %s\n' "${pkg}" "${ver:-unknown}"
-        done
+        /usr/bin/python3 - "${GUEST_DATA_MOUNT}/private/var/db/receipts" <<'PY'
+import glob, os, plistlib, sys
+receipts_dir = sys.argv[1]
+for path in sorted(glob.glob(os.path.join(receipts_dir, "*.plist"))):
+    pkg = os.path.basename(path)[:-6]
+    try:
+        with open(path, "rb") as f:
+            ver = plistlib.load(f).get("PackageVersion", "unknown")
+    except Exception:
+        ver = "unknown"
+    print(f"{pkg} {ver}")
+PY
     else
         pkgutil --pkgs | sort | while read -r pkg; do
             ver="$(pkgutil --pkg-info "${pkg}" 2>/dev/null | awk '/^version:/ { print $2 }' || true)"

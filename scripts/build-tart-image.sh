@@ -75,7 +75,7 @@ unset REGISTRY_PASS
 
 export TART_NO_AUTO_PRUNE=1
 
-WORK="$(mktemp -d)"
+WORK="$(cd "$(mktemp -d)" && pwd -P)"
 mkdir -p "${OUT_DIR}"
 
 VM_NAME="drydock-${IMAGE_NAME}-$$"

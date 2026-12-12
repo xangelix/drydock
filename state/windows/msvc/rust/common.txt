@@ -1,0 +1,5 @@
+image=windows/msvc/rust/common
+built_utc=2026-12-12T00:46:39Z
+tag=2026-12-12-086a733
+date_tag=2026-12-12
+digest=sha256:f94907e6ac7a5fee3bb2f2bb3dad4eb0b9b024f4de16c167916f5e049654e6ed

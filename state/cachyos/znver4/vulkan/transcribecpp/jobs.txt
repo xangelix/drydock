@@ -1,7 +1,0 @@
-image=cachyos/znver4/vulkan/transcribecpp/jobs
-built_utc=2026-12-11T18:56:43Z
-date_tag=2026-12-11
-upstream_repo=xangelix/capstan
-upstream_sha=87152e07d5a20043776b90ac4b2ea698fc4d0363
-upstream_short_sha=87152e0
-digest=sha256:137e5919d098f8f31a4363703e9e83c9ad575cff3b55073f441011749fc22bdb

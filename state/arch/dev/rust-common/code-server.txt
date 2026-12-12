@@ -1,7 +1,0 @@
-image=arch/dev/rust-common/code-server
-built_utc=2026-12-11T19:03:58Z
-date_tag=2026-12-11
-upstream_repo=none
-upstream_sha=none
-upstream_short_sha=none
-digest=sha256:daed4c7221ccbb97dc70db4c13fed787fc354029000efef88dec45231134f516

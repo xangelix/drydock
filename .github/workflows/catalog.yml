@@ -1,0 +1,58 @@
+name: Update Image Catalog
+
+on:
+  schedule:
+    # 12:17 UTC daily (~3-4h after nightly/weekly/monthly builds complete)
+    - cron: "17 12 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: read
+
+concurrency:
+  group: update-catalog
+  cancel-in-progress: false
+
+jobs:
+  update-catalog:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Refresh README.md catalog from GHCR
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
+        run: |
+          set -euo pipefail
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          python3 scripts/update-catalog.py --owner "${OWNER}" --readme README.md
+
+      - name: Commit updated catalog (only if changed)
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- README.md; then
+            echo "Catalog unchanged; nothing to commit."
+            exit 0
+          fi
+
+          DATE_TAG="$(date -u +%Y-%m-%d)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add README.md
+          git commit -m "chore(catalog): refresh image catalog (${DATE_TAG})"
+
+          for attempt in 1 2 3; do
+            if git push origin "HEAD:${GITHUB_REF_NAME}"; then
+              exit 0
+            fi
+            echo "Push attempt ${attempt} failed; rebasing and retrying..."
+            git fetch origin "${GITHUB_REF_NAME}"
+            git rebase "origin/${GITHUB_REF_NAME}"
+            sleep 3
+          done
+          echo "Failed to push catalog update after 3 attempts." >&2
+          exit 1

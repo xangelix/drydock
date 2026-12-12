@@ -1,7 +1,0 @@
-image=cachyos/znver4/vulkan/transcribecpp
-built_utc=2026-12-11T18:43:27Z
-date_tag=2026-12-11
-upstream_repo=handy-computer/transcribe.cpp
-upstream_sha=fcdf11ce393741db1bf7a84c9d3b6d74c6684866
-upstream_short_sha=fcdf11c
-digest=sha256:d3845ee702e017cc9a6ca30c7765f323eb59a41f8b971c8617e9fe57eef2609e

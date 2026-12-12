@@ -1,7 +1,0 @@
-image=arch/rocm
-built_utc=2026-12-11T18:58:53Z
-date_tag=2026-12-11
-upstream_repo=none
-upstream_sha=none
-upstream_short_sha=none
-digest=sha256:f47e846cfcc3a93f9387f1a99029b926271aecac7e8e5e96add0615ddb4a991a

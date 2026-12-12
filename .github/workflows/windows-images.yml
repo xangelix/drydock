@@ -30,17 +30,51 @@ on:
 jobs:
   meta:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       owner: ${{ steps.info.outputs.owner }}
+      from_tier: ${{ steps.info.outputs.from_tier }}
     steps:
+      - name: Checkout repository (for push path detection)
+        if: ${{ github.event_name == 'push' }}
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
       - id: info
-        run: echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "${GITHUB_OUTPUT}"
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TIER: ${{ inputs.from_tier }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          echo "owner=${GITHUB_REPOSITORY_OWNER,,}" >> "${GITHUB_OUTPUT}"
+
+          TIER="base"
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" && -n "${INPUT_TIER}" ]]; then
+            TIER="${INPUT_TIER}"
+          elif [[ "${EVENT_NAME}" == "push" && -n "${BEFORE_SHA}" && "${BEFORE_SHA}" != "0000000000000000000000000000000000000000" ]]; then
+            CHANGED="$(git diff --name-only "${BEFORE_SHA}" "${AFTER_SHA}" || true)"
+            if grep -qE '^(\.github/workflows/|images/windows-base/)' <<< "${CHANGED}"; then
+              TIER="base"
+            elif grep -qE '^images/windows-msvc/' <<< "${CHANGED}"; then
+              TIER="msvc"
+            elif grep -qE '^images/windows-rust/' <<< "${CHANGED}"; then
+              TIER="rust"
+            elif grep -qE '^images/windows-rust-common/' <<< "${CHANGED}"; then
+              TIER="common"
+            fi
+          fi
+          echo "Resolved starting tier: ${TIER}"
+          echo "from_tier=${TIER}" >> "${GITHUB_OUTPUT}"
 
   windows-base:
     needs: [meta]
-    if: ${{ github.event_name != 'workflow_dispatch' || inputs.from_tier == 'base' }}
+    if: ${{ needs.meta.outputs.from_tier == 'base' }}
     permissions:
-      contents: write
+      contents: read
       packages: write
     uses: ./.github/workflows/_build-windows-image.yml
     with:
@@ -53,9 +87,9 @@ jobs:
 
   windows-msvc:
     needs: [meta, windows-base]
-    if: ${{ always() && needs.meta.result == 'success' && (needs.windows-base.result == 'success' || needs.windows-base.result == 'skipped') && (github.event_name != 'workflow_dispatch' || inputs.from_tier == 'base' || inputs.from_tier == 'msvc') }}
+    if: ${{ always() && needs.meta.result == 'success' && (needs.windows-base.result == 'success' || needs.windows-base.result == 'skipped') && (needs.meta.outputs.from_tier == 'base' || needs.meta.outputs.from_tier == 'msvc') }}
     permissions:
-      contents: write
+      contents: read
       packages: write
     uses: ./.github/workflows/_build-windows-image.yml
     with:
@@ -70,9 +104,9 @@ jobs:
 
   windows-rust:
     needs: [meta, windows-msvc]
-    if: ${{ always() && needs.meta.result == 'success' && (needs.windows-msvc.result == 'success' || needs.windows-msvc.result == 'skipped') && (github.event_name != 'workflow_dispatch' || inputs.from_tier == 'base' || inputs.from_tier == 'msvc' || inputs.from_tier == 'rust') }}
+    if: ${{ always() && needs.meta.result == 'success' && (needs.windows-msvc.result == 'success' || needs.windows-msvc.result == 'skipped') && needs.meta.outputs.from_tier != 'common' }}
     permissions:
-      contents: write
+      contents: read
       packages: write
     uses: ./.github/workflows/_build-windows-image.yml
     with:
@@ -89,7 +123,7 @@ jobs:
     needs: [meta, windows-rust]
     if: ${{ always() && needs.meta.result == 'success' && (needs.windows-rust.result == 'success' || needs.windows-rust.result == 'skipped') }}
     permissions:
-      contents: write
+      contents: read
       packages: write
     uses: ./.github/workflows/_build-windows-image.yml
     with:

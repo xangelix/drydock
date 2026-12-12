@@ -26,7 +26,7 @@ Each image records its exact build inventory at:
 ## Using the image
 
 Tart references accept either a tag **or** a digest (never both). For
-reproducible CI pipelines, pin by digest (recorded in `state/macos-rust.txt` and
+reproducible CI pipelines, pin by digest (recorded in the root `README.md` catalog and
 the workflow's `image.env` artifact):
 
 ```sh

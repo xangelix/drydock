@@ -23,7 +23,7 @@ on:
         default: false
         type: boolean
       push:
-        description: "Push built image to GHCR and record build state"
+        description: "Push built image to GHCR"
         required: false
         default: true
         type: boolean
@@ -41,7 +41,7 @@ jobs:
       group: build-${{ inputs.image_name }}
       cancel-in-progress: false
     permissions:
-      contents: write
+      contents: read
       packages: write
 
     steps:
@@ -116,53 +116,3 @@ jobs:
           keep-n-tagged: ${{ inputs.retention_count }}
           exclude-tags: latest
           delete-untagged: true
-
-      - name: Record build state (resets 60-day cron timer)
-        if: ${{ inputs.push && !inputs.probe_only }}
-        env:
-          IMAGE_NAME: ${{ inputs.image_name }}
-          PRIMARY_TAG: ${{ steps.meta.outputs.primary_tag }}
-          DATE_TAG: ${{ steps.meta.outputs.date_tag }}
-          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
-          BASE_REF: ${{ steps.build.outputs.base_ref }}
-        run: |
-          set -euo pipefail
-          BUILT_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          PUSHED=0
-          for attempt in 1 2 3 4 5; do
-            git fetch origin "${GITHUB_REF_NAME}"
-            git reset --hard FETCH_HEAD
-
-            mkdir -p state
-            cat <<EOF > "state/${IMAGE_NAME}.txt"
-          image=${IMAGE_NAME}
-          built_utc=${BUILT_UTC}
-          tag=${PRIMARY_TAG}
-          date_tag=${DATE_TAG}
-          base=${BASE_REF:-unknown}
-          digest=${IMAGE_DIGEST}
-          EOF
-
-            git add "state/${IMAGE_NAME}.txt"
-            if git diff --cached --quiet; then
-              echo "No state changes to commit."
-              PUSHED=1
-              break
-            fi
-
-            git commit -m "chore(${IMAGE_NAME}): record build ${PRIMARY_TAG}"
-            if git push origin "HEAD:${GITHUB_REF_NAME}"; then
-              PUSHED=1
-              break
-            fi
-            echo "Push attempt ${attempt} failed; retrying..."
-            sleep 3
-          done
-          if [ "${PUSHED}" -ne 1 ]; then
-            echo "Failed to push build state after 5 attempts." >&2
-            exit 1
-          fi

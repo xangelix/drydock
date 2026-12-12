@@ -218,7 +218,7 @@ jobs:
   arch-base:
     needs: [verify-scripts]
     permissions:
-      contents: write
+      contents: read
       packages: write
     uses: ./.github/workflows/_build-image.yml
     with:
@@ -241,7 +241,7 @@ jobs:
           - arch: znver4
             isa: v4
     permissions:
-      contents: write
+      contents: read
       packages: write
     uses: ./.github/workflows/_build-image.yml
     with:
@@ -268,7 +268,7 @@ jobs:
       matrix:
         prefix: [arch, cachyos/v3]
     permissions:
-      contents: write
+      contents: read
       packages: write
     uses: ./.github/workflows/_build-image.yml
     with:
@@ -287,7 +287,7 @@ jobs:
       matrix:
         arch: [v4, znver4]
     permissions:
-      contents: write
+      contents: read
       packages: write
     uses: ./.github/workflows/_build-image.yml
     with:
@@ -320,7 +320,7 @@ jobs:
           - prefix: cachyos/znver4
             isa: v4
     permissions:
-      contents: write
+      contents: read
       packages: write
     uses: ./.github/workflows/_build-image.yml
     with:
@@ -353,7 +353,7 @@ jobs:
           - prefix: cachyos/znver4
             isa: v4
     permissions:
-      contents: write
+      contents: read
       packages: write
     uses: ./.github/workflows/_build-image.yml
     with:
@@ -386,7 +386,7 @@ jobs:
           - prefix: cachyos/znver4
             isa: v4
     permissions:
-      contents: write
+      contents: read
       packages: write
     uses: ./.github/workflows/_build-image.yml
     with:
@@ -413,7 +413,7 @@ jobs:
       matrix:
         prefix: [arch, cachyos/v3]
     permissions:
-      contents: write
+      contents: read
       packages: write
     uses: ./.github/workflows/_build-image.yml
     with:
@@ -436,7 +436,7 @@ jobs:
       matrix:
         arch: [v4, znver4]
     permissions:
-      contents: write
+      contents: read
       packages: write
     uses: ./.github/workflows/_build-image.yml
     with:
@@ -467,7 +467,7 @@ jobs:
       matrix:
         prefix: [arch, cachyos/v3]
     permissions:
-      contents: write
+      contents: read
       packages: write
     uses: ./.github/workflows/_build-image.yml
     with:
@@ -486,7 +486,7 @@ jobs:
       matrix:
         arch: [v4, znver4]
     permissions:
-      contents: write
+      contents: read
       packages: write
     uses: ./.github/workflows/_build-image.yml
     with:
@@ -505,7 +505,7 @@ jobs:
     needs: [verify-scripts, dev-native]
     if: ${{ github.event_name != 'workflow_dispatch' || inputs.scope == 'all' || inputs.scope == 'rocm' }}
     permissions:
-      contents: write
+      contents: read
       packages: write
     uses: ./.github/workflows/_build-image.yml
     with:
@@ -524,7 +524,7 @@ jobs:
       matrix:
         prefix: [arch, cachyos/v3]
     permissions:
-      contents: write
+      contents: read
       packages: write
     uses: ./.github/workflows/_build-image.yml
     with:
@@ -543,7 +543,7 @@ jobs:
       matrix:
         arch: [v4, znver4]
     permissions:
-      contents: write
+      contents: read
       packages: write
     uses: ./.github/workflows/_build-image.yml
     with:
@@ -566,7 +566,7 @@ jobs:
       matrix:
         prefix: [arch, cachyos/v3]
     permissions:
-      contents: write
+      contents: read
       packages: write
     uses: ./.github/workflows/_build-image.yml
     with:
@@ -584,7 +584,7 @@ jobs:
       matrix:
         arch: [v4, znver4]
     permissions:
-      contents: write
+      contents: read
       packages: write
     uses: ./.github/workflows/_build-image.yml
     with:
@@ -607,7 +607,7 @@ jobs:
       matrix:
         prefix: [arch, cachyos/v3]
     permissions:
-      contents: write
+      contents: read
       packages: write
     uses: ./.github/workflows/_build-image.yml
     with:
@@ -625,7 +625,7 @@ jobs:
       matrix:
         arch: [v4, znver4]
     permissions:
-      contents: write
+      contents: read
       packages: write
     uses: ./.github/workflows/_build-image.yml
     with:

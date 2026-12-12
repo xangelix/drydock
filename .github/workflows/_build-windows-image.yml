@@ -58,7 +58,7 @@ jobs:
       group: build-${{ inputs.image_name }}
       cancel-in-progress: false
     permissions:
-      contents: write
+      contents: read
       packages: write
     outputs:
       digest: ${{ steps.push.outputs.digest }}
@@ -256,53 +256,3 @@ jobs:
           keep-n-tagged: ${{ inputs.retention_count }}
           exclude-tags: latest
           delete-untagged: true
-
-      - name: Record build state (resets 60-day cron timer)
-        shell: bash
-        env:
-          IMAGE_NAME: ${{ inputs.image_name }}
-          DATE_TAG: ${{ steps.meta.outputs.date_tag }}
-          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
-          IMAGE_DIGEST: ${{ steps.push.outputs.digest }}
-        run: |
-          set -euo pipefail
-          BUILT_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          PRIMARY_TAG="${DATE_TAG}-${SHORT_SHA}"
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          STATE_FILE="state/${IMAGE_NAME}.txt"
-          PUSHED=0
-          for attempt in 1 2 3 4 5 6; do
-            git fetch origin "${GITHUB_REF_NAME}"
-            git reset --hard FETCH_HEAD
-
-            mkdir -p "$(dirname "${STATE_FILE}")"
-            cat <<EOF > "${STATE_FILE}"
-          image=${IMAGE_NAME}
-          built_utc=${BUILT_UTC}
-          tag=${PRIMARY_TAG}
-          date_tag=${DATE_TAG}
-          digest=${IMAGE_DIGEST}
-          EOF
-
-            git add "${STATE_FILE}"
-            if git diff --cached --quiet; then
-              echo "No state changes to commit."
-              PUSHED=1
-              break
-            fi
-
-            git commit -m "chore(${IMAGE_NAME}): record build ${PRIMARY_TAG}"
-            if git push origin "HEAD:${GITHUB_REF_NAME}"; then
-              PUSHED=1
-              break
-            fi
-            echo "Push attempt ${attempt} failed; retrying..."
-            sleep "$((2 + RANDOM % 5))"
-          done
-          if [[ "${PUSHED}" -ne 1 ]]; then
-            echo "Failed to push build state after 6 attempts." >&2
-            exit 1
-          fi

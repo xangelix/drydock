@@ -1,5 +1,0 @@
-image=windows/base
-built_utc=2026-12-11T21:55:11Z
-tag=2026-12-11-103825c
-date_tag=2026-12-11
-digest=sha256:586e7a13dea02b55a6be018b7ab207f7af77593d24cc9b39a107b8152ffbcde4

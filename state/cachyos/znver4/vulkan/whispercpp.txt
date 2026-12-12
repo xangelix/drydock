@@ -1,7 +1,0 @@
-image=cachyos/znver4/vulkan/whispercpp
-built_utc=2026-12-11T18:43:04Z
-date_tag=2026-12-11
-upstream_repo=ggml-org/whisper.cpp
-upstream_sha=c331e9ca30b539cb5104150cabd654b6d6cd011c
-upstream_short_sha=c331e9c
-digest=sha256:9377a9457b275a744e76f967105b70af0ac049f7f180c0a473d23b479f682409
